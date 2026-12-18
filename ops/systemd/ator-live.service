@@ -1,0 +1,14 @@
+[Unit]
+Description=ATor live swarm publisher (scrape -> R2)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/ATor
+EnvironmentFile=%h/.config/ator/r2.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/.local/bin/uv run --no-project --python 3.12 %h/ATor/helper/live.py
+Restart=always
+RestartSec=60
+
+[Install]
+WantedBy=default.target

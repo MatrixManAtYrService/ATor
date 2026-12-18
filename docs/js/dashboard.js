@@ -19,6 +19,7 @@ async function init() {
 
     document.getElementById('h-total').textContent = s.total.toLocaleString();
     document.getElementById('h-time').textContent = timeAgo(d.stats.scrape_time);
+    showAsOf(d.stats.scrape_time, d.source);
     document.getElementById('s-total').textContent = s.total.toLocaleString();
     document.getElementById('s-dead').textContent = s.dead.toLocaleString();
     document.getElementById('s-critical').textContent = s.critical.toLocaleString();
