@@ -26,7 +26,7 @@ function dl(name, content, type) {
 
 // Live data: the seedbox scrapes every ~15 min and uploads here (helper/live.py).
 // Empty string disables it. The data branch is the fallback (6-hourly, GitHub Actions).
-const LIVE_DATA_BASE = '';
+const LIVE_DATA_BASE = 'https://pub-ac23406036ad4be5983c63a585b470e9.r2.dev/';
 const SNAPSHOT_DATA_BASE = 'https://raw.githubusercontent.com/Project-ELYX/ATor/data/';
 
 // Tried in order; the first that answers wins.
