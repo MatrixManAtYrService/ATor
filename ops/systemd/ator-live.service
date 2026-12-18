@@ -6,6 +6,10 @@ After=network-online.target
 WorkingDirectory=%h/ATor
 EnvironmentFile=%h/.config/ator/r2.env
 Environment=PYTHONUNBUFFERED=1
+# User journald isn't readable on the seedbox, so log to a file.
+ExecStartPre=/bin/mkdir -p %h/.local/state/ator
+StandardOutput=append:%h/.local/state/ator/live.log
+StandardError=append:%h/.local/state/ator/live.log
 ExecStart=%h/.local/bin/uv run --no-project --python 3.12 %h/ATor/helper/live.py
 Restart=always
 RestartSec=60

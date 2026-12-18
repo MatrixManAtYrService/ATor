@@ -54,26 +54,28 @@ elif [ "$(stat -c %a "$ENVFILE")" != 600 ]; then
 fi
 
 systemctl --user enable --quiet "$SERVICE"
-systemctl --user restart "$SERVICE"
 
 # It should log "publishing to bucket ..." once uv has Python 3.12 and boto3
 # and the bucket has accepted the credentials (slow on first deploy).
-since=$(date '+%Y-%m-%d %H:%M:%S')
+LOG="$HOME/.local/state/ator/live.log"
+mkdir -p "$(dirname "$LOG")"
+touch "$LOG"
+start_line=$(( $(wc -l < "$LOG") + 1 ))
+systemctl --user restart "$SERVICE"
 for i in $(seq 1 60); do
   if ! systemctl --user is-active --quiet "$SERVICE"; then
     say "$SERVICE stopped:"
-    journalctl --user -u "$SERVICE" --since "$since" --no-pager -n 30 2>/dev/null \
-      || systemctl --user status "$SERVICE" --no-pager -n 30 || true
+    tail -n +"$start_line" "$LOG" | tail -30
     exit 1
   fi
-  if journalctl --user -u "$SERVICE" --since "$since" --no-pager 2>/dev/null | grep -q "publishing to bucket"; then
-    say "$SERVICE is running; first cycle under way (about 2 min). Watch it with:"
-    say "  journalctl --user -u $SERVICE -f"
+  if tail -n +"$start_line" "$LOG" | grep -q "publishing to bucket"; then
+    say "$SERVICE is running and the bucket accepted the credentials; first cycle takes ~2 min."
+    say "  log: tail -f $LOG"
     break
   fi
   if [ "$i" = 60 ]; then
-    say "$SERVICE is active but has not confirmed the bucket after 2 min (journald may be unavailable here):"
-    systemctl --user status "$SERVICE" --no-pager -n 20 || true
+    say "$SERVICE is active but has not confirmed the bucket after 2 min:"
+    tail -n +"$start_line" "$LOG" | tail -20
   fi
   sleep 2
 done
