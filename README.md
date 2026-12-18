@@ -1,6 +1,9 @@
-# ATor — AA Torrent Swarm Triage
+# ATor — AA Torrent Swarm Triage (live-data fork)
 
-**Live dashboard:** [https://Project-ELYX.github.io/ATor/](https://Project-ELYX.github.io/ATor/)
+> **This is a fork of [Project-ELYX/ATor](https://github.com/Project-ELYX/ATor).** The dashboard, scraper and indexer are theirs. This fork adds one thing: the swarm data refreshes about every **15 minutes** instead of every 6 hours. A seedbox scrapes the tracker and publishes the result to Cloudflare R2, and the dashboard reads it from there. If that source is unavailable, the dashboard falls back to upstream's 6-hourly data. See [Live data](#live-data-what-this-fork-adds) below.
+
+**Live dashboard (this fork):** [https://matrixmanatyrservice.github.io/ATor/](https://matrixmanatyrservice.github.io/ATor/)
+**Original dashboard:** [https://Project-ELYX.github.io/ATor/](https://Project-ELYX.github.io/ATor/)
 
 Anna's Archive was taken down on December 16, 2026 by enforcement action. This tool tracks the health of the torrent swarm that holds the archive's data — 25,386 torrents spanning 167 million files.
 
@@ -8,29 +11,29 @@ Anna's Archive was taken down on December 16, 2026 by enforcement action. This t
 
 Anna's Archive was the primary seeder for most of its torrents. When their servers went dark, thousands of torrents lost their biggest (sometimes only) seeder. Without coordination, volunteers seed randomly and the most endangered torrents die.
 
-## What's in this repo (REORGANIZED and UPDATED)
+## What's in this repo
 
 ```
 ATor/
-├── scrape_swarm.py          # UDP tracker scraper (zero dependencies)
-├── generate_json.py         # converts scrape CSV → dashboard JSON
-├── .github/workflows/       # auto-scrape every 6 hours via GitHub Actions
-├── web/                     # live dashboard (GitHub Pages)
-│   └── index.html
-├── indexer/                 # book search index builder
+├── scrape_swarm.py          # UDP tracker scraper (zero dependencies)            [upstream]
+├── generate_json.py         # converts scrape CSV → dashboard JSON               [upstream]
+├── .github/workflows/       # upstream's 6-hourly auto-scrape via GitHub Actions [upstream]
+├── docs/                    # the dashboard, search and trends pages (GitHub Pages)
+│   └── js/shared.js         # data sources: live R2 bucket first, then upstream's data branch
+├── indexer/                 # book search index builder                         [upstream]
 │   ├── build_index.py
 │   └── magnets_priorityorder.txt
-└── swarmwatch/              # system tray seeder health monitor
-    ├── swarmwatch.py
-    └── config.ini
+├── helper/live.py           # seedbox publisher: scrape → rank → upload to R2   [fork]
+└── ops/                     # deploy to the seedbox + its systemd unit          [fork]
 ```
+
 ### Dashboard — the web view
 
 Browse all torrents filtered by danger level, source library, and size. Copy magnet links with one click. Bulk Seed Generator picks the most endangered torrents that fit your available disk space. No install required — just open the page.
 
-### Auto-scrape — GitHub Actions
+### Auto-scrape — GitHub Actions (upstream) and the seedbox (this fork)
 
-The swarm data refreshes automatically every 6 hours via GitHub Actions. Fresh data is pushed to the `data` branch to keep `main`'s commit history clean. The dashboard fetches from the `data` branch automatically.
+Upstream's GitHub Action scrapes every 6 hours and pushes the result to the `data` branch of [Project-ELYX/ATor](https://github.com/Project-ELYX/ATor/tree/data). In this fork, a seedbox also scrapes every 15 minutes (see below). The dashboard uses the seedbox data when it can and upstream's `data` branch otherwise. A badge at the top right of every page shows when the data you're looking at was scraped and which source it came from.
 
 ### Book Search Index — find any book in the torrents
 
@@ -74,14 +77,47 @@ sqlite3 anna_index.db "SELECT * FROM records_fts WHERE records_fts MATCH 'neuros
 
 ## How to help seed
 
-1. Open the [dashboard](https://Project-ELYX.github.io/ATor/)
+1. Open the [dashboard](https://matrixmanatyrservice.github.io/ATor/)
 2. Filter by "Dead" or "Critical"
 3. Find a torrent that fits your available disk space
 4. Click "copy" to grab the magnet link
 5. Paste into your torrent client (qBittorrent, Transmission, Deluge, etc.)
 6. Keep seeding
 
-## How to refresh the data yourself
+## Live data (what this fork adds)
+
+```
+seedbox, every 15 min:  scrape_swarm.py → generate_json.py → upload to R2
+                          (swarm_triage.json, history.jsonl, both gzipped)
+dashboard:              R2 public URL  →  fallback: upstream data branch (6-hourly)
+```
+
+- `helper/live.py` runs upstream's own `scrape_swarm.py` and `generate_json.py` unchanged, so the ranking is identical to upstream's. It doesn't publish a scrape that covered fewer than 90% of torrents, so a bad run never replaces good data.
+- Visitors read a static file from R2. They never contact the seedbox, so traffic doesn't cause extra scrapes or reveal the box's address.
+- The trends page reads `history.jsonl` from the same bucket. It was seeded with upstream's history, so the charts continue from where upstream's left off.
+
+### Running it yourself
+
+You need a Linux machine with systemd and an R2 bucket (or any S3-compatible bucket with a public URL and a CORS policy allowing your Pages origin).
+
+1. Put the credentials on that machine at `~/.config/ator/r2.env` (`chmod 600`):
+   ```
+   R2_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
+   R2_BUCKET=<bucket>
+   AWS_ACCESS_KEY_ID=...
+   AWS_SECRET_ACCESS_KEY=...
+   # optional: ATOR_INTERVAL_MIN=15
+   ```
+2. Deploy from your clone. This pushes HEAD to your fork, then has the machine check out that commit and (re)start the `ator-live` systemd user service. It installs `uv` there on the first run.
+   ```bash
+   ATOR_SEEDBOX=ssh://user@host:port python3 ops/deploy.py
+   ```
+   Run `sudo loginctl enable-linger <user>` once on the machine so the service keeps running after you log out.
+3. Set `LIVE_DATA_BASE` in `docs/js/shared.js` to your bucket's public URL.
+
+Logs are in `~/.local/state/ator/live.log`, and the last cycle's result is in `~/.local/state/ator/status.json`.
+
+### Scraping once by hand
 
 ```bash
 git clone https://github.com/Project-ELYX/ATor.git
@@ -90,7 +126,7 @@ python3 scrape_swarm.py torrentlist_combined.json
 python3 generate_json.py
 ```
 
-This scrapes live seeder counts from the tracker (~2 minutes for all 25k torrents) and regenerates the dashboard JSON. The data also auto-updates every 6 hours via GitHub Actions.
+This scrapes live seeder counts from the tracker (~2 minutes for all 25k torrents) and writes `swarm_triage.json`. Serve `docs/` locally with a copy of that file in it, and the dashboard reads it before any remote source.
 
 ## Seeding priority formula
 
@@ -104,8 +140,8 @@ Sort ascending — lowest score = most urgent. The random jitter spreads volunte
 
 ## Suggestions or requests?
 
-Open an issue on this repo and I'll do my best to get it added as quick as I can!
+For the dashboard, scraper or book index, open an issue on [Project-ELYX/ATor](https://github.com/Project-ELYX/ATor/issues). For the live data in this fork, open an issue [here](https://github.com/MatrixManAtYrService/ATor/issues).
 
 ## License
 
-This tool is released into the public domain. Use it however you want. Feel free to take and use the scraper module in your own builds.
+Upstream released this tool into the public domain, and this fork's additions are released the same way. Use it however you want. Feel free to take and use the scraper module in your own builds.
