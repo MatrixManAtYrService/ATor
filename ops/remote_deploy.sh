@@ -46,7 +46,12 @@ if [ ! -s "$ENVFILE" ]; then
   say "create it (chmod 600) with R2_ENDPOINT, R2_BUCKET, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, then deploy again."
   exit 0
 fi
-chmod 600 "$ENVFILE"
+if [ "$(stat -c %U "$ENVFILE")" != "$(id -un)" ]; then
+  say "WARNING: $ENVFILE is owned by $(stat -c %U "$ENVFILE"); fix with:"
+  say "         sudo chown $(id -un): $ENVFILE && chmod 600 $ENVFILE"
+elif [ "$(stat -c %a "$ENVFILE")" != 600 ]; then
+  chmod 600 "$ENVFILE"
+fi
 
 systemctl --user enable --quiet "$SERVICE"
 systemctl --user restart "$SERVICE"
