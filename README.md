@@ -53,6 +53,7 @@ helper/store.py       the history store and its Parquet export
 ops/                  deploy to the seedbox, and its systemd unit
 dev/fakedata.py       a year of fabricated data for working on the page
 flake.nix             `nix run .#fakedata`
+notes/                design notes for later (e.g. point-in-time-reads.md)
 
 scrape_swarm.py, generate_json.py, torrentlist_combined.json   upstream's, used as is
 indexer/, .github/workflows/                                    upstream's, not used here
