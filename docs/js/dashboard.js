@@ -1,30 +1,107 @@
 /* ATor dashboard logic */
 
 let allRows = [], filtered = [], sortCol = 'live_seeders', sortDir = 'asc';
+let currentTab = 'states';  // 'states' | 'transitions'
+
+/* Page state in the URL fragment, so views can be linked:
+   chart range (range | from,to), every filter, the sort, the tab, auto-refresh (ar). */
+function urlParams() { return new URLSearchParams(location.hash.slice(1)); }
+function setUrlParams(changes) {
+  const q = urlParams();
+  for (const [k, v] of Object.entries(changes)) {
+    if (v === null || v === undefined || v === '' || v === false) q.delete(k); else q.set(k, v === true ? '1' : v);
+  }
+  const hash = q.toString().replace(/%3A/gi, ':').replace(/%2C/gi, ',');
+  if (('#' + hash) !== (location.hash || '#'))
+    history.replaceState(null, '', location.pathname + location.search + (hash ? '#' + hash : ''));
+}
+// URL key -> filter control
+const FILTER_KEYS = { q: 'f-search', danger: 'f-danger', source: 'f-source', type: 'f-type',
+  min: 'f-min', max: 'f-max', smin: 'f-anna-min', smax: 'f-anna-max' };
+function filtersFromUrl() {
+  const q = urlParams();
+  for (const [k, id] of Object.entries(FILTER_KEYS)) document.getElementById(id).value = q.get(k) || '';
+  const [col, dir] = (q.get('sort') || '').split(':');
+  if (col) { sortCol = col; sortDir = dir === 'desc' ? 'desc' : 'asc'; }
+  else { sortCol = 'live_seeders'; sortDir = 'asc'; }
+  const sel = document.getElementById('f-sort');
+  const opt = { live_seeders: 'seeders', anna_score: 'anna', data_size_gb: 'size', change: 'change' }[sortCol];
+  if (opt && [...sel.options].some(o => o.value === opt + '_' + sortDir)) sel.value = opt + '_' + sortDir;
+  currentTab = (q.get('tab') === 'transitions' || q.get('tr') === '1') ? 'transitions' : 'states';
+  setBank('f-old', q.get('old'));
+  setBank('f-new', q.get('new'));
+  applyTab();
+  document.getElementById('f-autorefresh').checked = q.get('ar') !== '0';
+  plotSel.clear();
+  (q.get('plot') || '').split(',').slice(0, MAX_LINES).forEach((id, slot) => {
+    const r = id && allRows.find(x => x.btih.startsWith(id));
+    if (r && !plotSel.has(r.btih)) plotSel.set(r.btih, slot);
+  });
+}
+// Banks of status checkboxes (Transitions tab). In the URL: absent = all on,
+// otherwise the ones that are on, comma separated ('none' when none are).
+const bankBoxes = id => [...document.querySelectorAll('#' + id + ' input')];
+const bankValues = id => new Set(bankBoxes(id).filter(b => b.checked).map(b => b.value));
+function setBank(id, param) {
+  const on = param ? new Set(param.split(',')) : null;
+  for (const b of bankBoxes(id)) b.checked = !on || on.has(b.value);
+}
+function bankToUrl(id) {
+  const on = bankBoxes(id).filter(b => b.checked).map(b => b.value);
+  return on.length === bankBoxes(id).length ? null : on.length ? on.join(',') : 'none';
+}
+
+function filtersToUrl() {
+  const changes = {};
+  for (const [k, id] of Object.entries(FILTER_KEYS)) changes[k] = document.getElementById(id).value;
+  changes.sort = (sortCol === 'live_seeders' && sortDir === 'asc') ? null : sortCol + ':' + sortDir;
+  changes.tab = currentTab === 'transitions' ? 'transitions' : null;
+  changes.old = bankToUrl('f-old');
+  changes.new = bankToUrl('f-new');
+  changes.tr = null;
+  changes.ar = document.getElementById('f-autorefresh').checked ? null : '0';
+  // Each pick at its color slot's position (empty for a free slot), so a shared
+  // link reproduces the colors too: plot=aa23af87ef,,272244372f
+  const slots = [];
+  for (const [b, i] of plotSel) slots[i] = b.slice(0, PLOT_ID_LEN);
+  changes.plot = Array.from(slots, x => x || '').join(',');
+  setUrlParams(changes);
+}
 const PAGE = 300;
 let shown = 0;
-let bulkSelected = [];
+
+function prepRows(rows) {
+  return rows.map(r => {
+    if (r.live_seeders <= 0 && r.live_leechers > 0) r.swarm_state = 'fragment';
+    else if (r.live_seeders > 0 && r.live_leechers > r.live_seeders) r.swarm_state = 'supply-limited';
+    else if (r.live_seeders > 0) r.swarm_state = 'stable';
+    else r.swarm_state = 'gone';
+    return r;
+  });
+}
+
+let currentStats = null;
+function showSnapshot(d) {
+  allRows = prepRows(d.rows);
+  currentStats = d.stats;
+  document.getElementById('h-total').textContent = d.stats.total.toLocaleString();
+  document.getElementById('h-time').textContent = timeAgo(d.stats.scrape_time);
+  showAsOf(d.stats.scrape_time, d.source);
+  renderTrendCharts(d.stats);
+}
 
 async function init() {
   try {
     const d = await loadSwarmData();
-    allRows = d.rows.map(r => {
-      if (r.live_seeders <= 0 && r.live_leechers > 0) r.swarm_state = 'fragment';
-      else if (r.live_seeders > 0 && r.live_leechers > r.live_seeders) r.swarm_state = 'supply-limited';
-      else if (r.live_seeders > 0) r.swarm_state = 'stable';
-      else r.swarm_state = 'gone';
-      return r;
-    });
-    const s = d.stats;
-
-    document.getElementById('h-total').textContent = s.total.toLocaleString();
-    document.getElementById('h-time').textContent = timeAgo(d.stats.scrape_time);
-    showAsOf(d.stats.scrape_time, d.source);
-    renderTrendCharts(s);
+    showSnapshot(d);
 
     const sources = [...new Set(allRows.map(r => r.source))].sort();
     const sel = document.getElementById('f-source');
     sources.forEach(src => { const o = document.createElement('option'); o.value = src; o.textContent = src; sel.appendChild(o); });
+
+    filtersFromUrl();
+    window.addEventListener('hashchange', () => { filtersFromUrl(); onTransitionsToggle(); onAutoRefreshToggle(); });
+    onAutoRefreshToggle();
 
     document.getElementById('loading').style.display = 'none';
     document.getElementById('table-wrap').style.display = '';
@@ -48,7 +125,16 @@ function render() {
   const hasAnnaMax = !isNaN(annaMax);
   const search = document.getElementById('f-search').value.toLowerCase();
 
+  const tr = transitionsActive();
+  const trTab = currentTab === 'transitions';
+  const oldPick = bankValues('f-old');
+  const newPick = bankValues('f-new');
   filtered = allRows.filter(r => {
+    if (trTab) {
+      // The Transitions tab has its own two filters and ignores the States ones.
+      const t = tr && transitions.map.get(r.btih);
+      return !!t && t.old !== t.new && oldPick.has(t.old) && newPick.has(t.new);
+    }
     if (danger && r.danger !== danger) return false;
     if (source && r.source !== source) return false;
     if (type === 'content' && r.is_metadata) return false;
@@ -64,7 +150,12 @@ function render() {
   filtered.sort((a, b) => {
     let va, vb;
     switch (sortCol) {
-      case 'danger': va = dOrder[a.danger] ?? 4; vb = dOrder[b.danger] ?? 4; break;
+      case 'danger':
+        if (tr) { va = dOrder[transitions.map.get(a.btih).new] ?? 4; vb = dOrder[transitions.map.get(b.btih).new] ?? 4; break; }
+        va = dOrder[a.danger] ?? 4; vb = dOrder[b.danger] ?? 4; break;
+      case 'old_danger':
+        if (!tr) { va = vb = 0; break; }
+        va = dOrder[transitions.map.get(a.btih).old] ?? 4; vb = dOrder[transitions.map.get(b.btih).old] ?? 4; break;
       case 'change':
         va = a.live_seeders >= 0 ? a.live_seeders - (a.prev_seeders !== undefined ? a.prev_seeders : a.live_seeders) : -1e9;
         vb = b.live_seeders >= 0 ? b.live_seeders - (b.prev_seeders !== undefined ? b.prev_seeders : b.live_seeders) : -1e9;
@@ -80,6 +171,13 @@ function render() {
         va = a.live_seeders >= 0 ? a.live_seeders - a.old_seeders : null;
         vb = b.live_seeders >= 0 ? b.live_seeders - b.old_seeders : null;
         break;
+      case 'live_seeders': case 'live_leechers':
+        if (tr) {
+          const k = sortCol === 'live_seeders' ? 's1' : 'l1';
+          va = transitions.map.get(a.btih)[k]; vb = transitions.map.get(b.btih)[k];
+          break;
+        }
+        va = a[sortCol]; vb = b[sortCol]; break;
       default: va = a[sortCol]; vb = b[sortCol];
     }
     if (va === null || va === undefined || !Number.isFinite(va)) {
@@ -91,8 +189,18 @@ function render() {
     return sortDir === 'asc' ? va - vb : vb - va;
   });
 
-  document.getElementById('count-line').textContent =
-    'Showing ' + filtered.length.toLocaleString() + ' of ' + allRows.length.toLocaleString() + ' torrents';
+  document.getElementById('count-line').textContent = tr
+    ? 'Showing ' + filtered.length.toLocaleString() + ' torrents whose status changed between ' +
+      transitions.fromLabel + ' and ' + transitions.toLabel
+    : trTab ? (transitions.view ? 'Comparing statuses at the start and end of the range…' : '')
+    : 'Showing ' + filtered.length.toLocaleString() + ' of ' + allRows.length.toLocaleString() + ' torrents';
+  document.getElementById('th-old-status').hidden = !tr;
+  document.getElementById('th-plot').hidden = !plotColumn();
+  updateClearPlotted();
+  for (const col of ['change', 'swarm_state', 'old_seeders', 'anna_score'])
+    document.querySelector('th[data-col="' + col + '"]').hidden = tr;
+  document.getElementById('th-status-label').textContent = tr ? 'New status' : 'Status';
+  filtersToUrl();
 
   document.querySelectorAll('th').forEach(th => th.classList.remove('sort-asc', 'sort-desc'));
   document.querySelectorAll('th').forEach(th => {
@@ -102,6 +210,16 @@ function render() {
   shown = 0;
   document.getElementById('tbody').innerHTML = '';
   renderPage();
+  scheduleSeedHistory();
+}
+
+// A count at the start and end of a range: '6', or '2 → 6' when it changed.
+// colored: green up / red down (seeders); leechers aren't better or worse, so plain.
+function fromTo(a, b, colored) {
+  const v = n => (n === null || n === undefined || n < 0) ? '\u2014' : String(n);
+  if (v(a) === v(b)) return v(b);
+  const cls = (colored && a >= 0 && b >= 0) ? (b > a ? 'delta-pos' : 'delta-neg') : 'transition-arrow';
+  return '<span class="from-to">' + v(a) + ' <span class="' + cls + '">\u2192 ' + v(b) + '</span></span>';
 }
 
 function renderPage() {
@@ -117,15 +235,22 @@ function renderPage() {
     const blHtml = bl === null ? '' : bl < 0 ? '<span class="delta-neg">' + bl + '</span>' : bl > 0 ? '<span class="delta-pos">+' + bl + '</span>' : '<span class="delta-zero">\u00B10</span>';
     var swarmBadge = { fragment: 'badge-fragment', 'supply-limited': 'badge-supply', stable: 'badge-stable', gone: 'badge-gone' }[r.swarm_state] || '';
     var swarmLabel = { fragment: 'fragments', 'supply-limited': 'need seeds', stable: 'stable', gone: 'gone' }[r.swarm_state] || '\u2014';
-    h += '<tr class="danger-' + r.danger + '">' +
-      '<td><span class="badge badge-' + r.danger + '">' + r.danger + '</span></td>' +
-      '<td>' + (r.live_seeders >= 0 ? r.live_seeders : '\u2014') + '</td>' +
-      '<td>' + chgHtml + '</td>' +
-      '<td>' + (r.live_leechers >= 0 ? r.live_leechers : '\u2014') + '</td>' +
-      '<td><span class="badge ' + swarmBadge + '">' + swarmLabel + '</span></td>' +
-      '<td>' + r.old_seeders + ' ' + blHtml + '</td>' +
-      '<td>' + r.data_size_gb + '</td>' +
-      '<td>' + (r.anna_score >= 0 ? r.anna_score.toFixed(1) : '\u2014') + '</td>' +
+    const t = transitionsActive() && transitions.map.get(r.btih);
+    const badge = d => '<span class="badge badge-' + d + '">' + statusLabel(d) + '</span>';
+    h += '<tr class="danger-' + (t ? t.new : r.danger) + (t ? ' jump-row' : '') + '" data-i="' + i + '"' +
+      (t ? ' title="Show this torrent on the States tab"' : '') + '>' +
+      (plotColumn() ? plotCell(r) : '') +
+      (t ? '<td>' + badge(t.old) + '</td><td>' + badge(t.new) + '</td>' : '<td>' + badge(r.danger) + '</td>') +
+      (t
+        ? '<td>' + fromTo(t.s0, t.s1, true) + '</td><td>' + fromTo(t.l0, t.l1, false) + '</td>' +
+          '<td>' + r.data_size_gb + '</td>'
+        : '<td>' + (r.live_seeders >= 0 ? r.live_seeders : '\u2014') + '</td>' +
+          '<td>' + chgHtml + '</td>' +
+          '<td>' + (r.live_leechers >= 0 ? r.live_leechers : '\u2014') + '</td>' +
+          '<td><span class="badge ' + swarmBadge + '">' + swarmLabel + '</span></td>' +
+          '<td>' + r.old_seeders + ' ' + blHtml + '</td>' +
+          '<td>' + r.data_size_gb + '</td>' +
+          '<td>' + (r.anna_score >= 0 ? r.anna_score.toFixed(1) : '\u2014') + '</td>') +
       '<td>' + esc(String(r.source ?? '')) + '</td>' +
       '<td class="name-col" title="' + esc(r.name) + '">' + esc(r.name) + '</td>' +
       '<td><button class="mag" onclick="cpMag(this,' + i + ')">copy</button></td>' +
@@ -168,149 +293,14 @@ function exportMagnets() {
 }
 
 function exportCSV() {
-  const cols = ['btih', 'danger', 'live_seeders', 'prev_seeders', 'live_leechers', 'old_seeders', 'data_size_gb', 'anna_score', 'source', 'name', 'magnet'];
+  const tr = transitionsActive();
+  if (tr) filtered.forEach(r => { const t = transitions.map.get(r.btih); r.old_status = t.old; r.new_status = t.new; });
+  const cols = [...(tr ? ['old_status', 'new_status'] : []), 'btih', 'danger', 'live_seeders', 'prev_seeders', 'live_leechers', 'old_seeders', 'data_size_gb', 'anna_score', 'source', 'name', 'magnet'];
   let c = cols.join(',') + '\n';
   filtered.forEach(r => {
-    c += cols.map(k => { let v = r[k]; return typeof v === 'string' && (v.includes(',') || v.includes('"')) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',') + '\n';
+    c += cols.map(k => { let v = ['danger', 'old_status', 'new_status'].includes(k) ? statusLabel(r[k]) : r[k]; return typeof v === 'string' && (v.includes(',') || v.includes('"')) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',') + '\n';
   });
   dl('anna_triage.csv', c, 'text/csv');
-}
-
-/* Bulk Seed Generator */
-function generateBulk() {
-  const spaceVal = parseFloat(document.getElementById('bulk-space').value);
-  if (!spaceVal || spaceVal <= 0) { alert('Enter your available space'); return; }
-  const unit = document.getElementById('bulk-unit').value;
-  const budgetGB = unit === 'tb' ? spaceVal * 1024 : spaceVal;
-  const strategy = document.getElementById('bulk-strategy').value;
-  const skipDead = document.getElementById('bulk-skip-dead').checked;
-
-  if (bulkSelected.length) { render(); }
-  let candidates = filtered.filter(r => r.magnet && r.data_size_gb > 0);
-  if (skipDead) candidates = candidates.filter(r => r.danger !== 'dead');
-
-  const dOrder = { dead: 0, critical: 1, endangered: 2, healthy: 3, unknown: 4 };
-  var sBonus = { 'supply-limited': -2, stable: 0, fragment: 5, gone: 10 };
-  var jitter = function () { return (Math.random() - 0.5) * 3; };
-
-  if (strategy === 'mixed-rescue') {
-    const buckets = { dead: [], critical: [], endangered: [], healthy: [] };
-    candidates.forEach(r => { if (buckets[r.danger]) buckets[r.danger].push(r); });
-    Object.values(buckets).forEach(b => b.sort((a, b) =>
-      (a.live_seeders + (sBonus[a.swarm_state] || 0)) - (b.live_seeders + (sBonus[b.swarm_state] || 0)) + jitter()
-    ));
-    const order = skipDead ? ['critical', 'endangered', 'healthy'] : ['critical', 'endangered', 'dead'];
-    const indices = { dead: 0, critical: 0, endangered: 0, healthy: 0 };
-    bulkSelected = [];
-    let usedGB = 0, stuck = 0;
-    while (stuck < order.length) {
-      stuck = 0;
-      for (const level of order) {
-        const bucket = buckets[level];
-        let added = false;
-        while (indices[level] < bucket.length) {
-          const r = bucket[indices[level]];
-          indices[level]++;
-          if (usedGB + r.data_size_gb <= budgetGB) {
-            bulkSelected.push(r);
-            usedGB += r.data_size_gb;
-            added = true;
-            break;
-          }
-        }
-        if (!added) stuck++;
-      }
-    }
-  } else {
-    switch (strategy) {
-      case 'danger-first':
-        candidates.sort((a, b) => {
-          const da = dOrder[a.danger] ?? 4, db = dOrder[b.danger] ?? 4;
-          if (da !== db) return da - db;
-          return (a.live_seeders + (sBonus[a.swarm_state] || 0)) - (b.live_seeders + (sBonus[b.swarm_state] || 0)) + jitter();
-        });
-        break;
-      case 'anna-formula':
-        candidates.sort((a, b) => {
-          var sa = (sBonus[a.swarm_state] || 0), sb = (sBonus[b.swarm_state] || 0);
-          if (sa !== sb) return sa - sb;
-          var va = a.anna_score >= 0 ? a.anna_score : 1e9;
-          var vb = b.anna_score >= 0 ? b.anna_score : 1e9;
-          return va - vb + jitter();
-        });
-        break;
-      case 'smallest-first':
-        candidates.sort((a, b) => {
-          var sa = (sBonus[a.swarm_state] || 0), sb = (sBonus[b.swarm_state] || 0);
-          if (sa !== sb) return sa - sb;
-          return a.data_size_gb - b.data_size_gb + jitter() * 0.5;
-        });
-        break;
-      case 'biggest-impact':
-        candidates.sort((a, b) => {
-          var sa = (sBonus[a.swarm_state] || 0), sb = (sBonus[b.swarm_state] || 0);
-          if (sa !== sb) return sa - sb;
-          const da = dOrder[a.danger] ?? 4, db = dOrder[b.danger] ?? 4;
-          if (da !== db) return da - db;
-          return b.data_size_gb - a.data_size_gb + jitter();
-        });
-        break;
-    }
-    bulkSelected = [];
-    let usedGB = 0;
-    for (const r of candidates) {
-      if (usedGB + r.data_size_gb > budgetGB) continue;
-      bulkSelected.push(r);
-      usedGB += r.data_size_gb;
-    }
-  }
-
-  const totalGB = bulkSelected.reduce((s, r) => s + r.data_size_gb, 0);
-  const counts = { dead: 0, critical: 0, endangered: 0, healthy: 0 };
-  bulkSelected.forEach(r => { if (counts[r.danger] !== undefined) counts[r.danger]++; });
-
-  document.getElementById('bulk-count').textContent = bulkSelected.length.toLocaleString();
-  document.getElementById('bulk-size').textContent = totalGB >= 1024 ? (totalGB / 1024).toFixed(1) + ' TB' : totalGB.toFixed(1) + ' GB';
-  document.getElementById('bulk-dead').textContent = counts.dead.toLocaleString();
-  document.getElementById('bulk-crit').textContent = counts.critical.toLocaleString();
-  document.getElementById('bulk-result').style.display = '';
-  document.getElementById('bulk-clear-btn').style.display = '';
-  document.getElementById('bulk-gen-btn').textContent = '\u21BB Reroll';
-
-  const selectedBtihs = new Set(bulkSelected.map(r => r.btih));
-  filtered = filtered.filter(r => selectedBtihs.has(r.btih));
-  document.getElementById('count-line').textContent =
-    'Showing ' + filtered.length.toLocaleString() + ' selected of ' + allRows.length.toLocaleString() + ' torrents (seed generator active)';
-  document.getElementById('table-wrap').classList.add('bulk-filtered');
-  shown = 0;
-  document.getElementById('tbody').innerHTML = '';
-  renderPage();
-}
-
-function clearBulk() {
-  bulkSelected = [];
-  document.getElementById('bulk-result').style.display = 'none';
-  document.getElementById('bulk-clear-btn').style.display = 'none';
-  document.getElementById('bulk-gen-btn').textContent = 'Generate';
-  document.getElementById('table-wrap').classList.remove('bulk-filtered');
-  render();
-}
-
-function downloadBulkMagnets() {
-  if (!bulkSelected.length) return;
-  const content = bulkSelected.map(r => '# ' + r.name + ' (' + r.data_size_gb + ' GB, ' + r.danger + ')\n' + r.magnet).join('\n\n');
-  dl('ator_seed_pack.txt', content, 'text/plain');
-}
-
-function copyBulkMagnets() {
-  if (!bulkSelected.length) return;
-  const magnets = bulkSelected.map(r => r.magnet).join('\n');
-  navigator.clipboard.writeText(magnets).then(() => {
-    const btn = document.querySelector('.bulk-actions .btn:nth-child(2)');
-    const orig = btn.textContent;
-    btn.textContent = '\u2713 Copied!';
-    setTimeout(() => btn.textContent = orig, 2000);
-  });
 }
 
 document.querySelector('.table-wrap').addEventListener('scroll', function () {
@@ -320,36 +310,561 @@ document.querySelector('.table-wrap').addEventListener('scroll', function () {
 init();
 
 /* Trend charts in the header (replace the old count/TB badges). Bottom of the
-   stack is the worst state, so "dead" reads straight off the axis. */
+   stack is the worst state, so "incomplete" reads straight off the axis. */
+// Only incomplete vs. seeded (no one has the whole torrent vs. someone does) is
+// a real boundary; the other thresholds are conventions, so only Incomplete
+// gets a dividing line above it.
 const STATUS_SERIES = [
-  { key: 'dead', label: 'Dead', color: 'var(--st-dead)' },
-  { key: 'critical', label: 'Critical', color: 'var(--st-critical)' },
-  { key: 'endangered', label: 'Endangered', color: 'var(--st-endangered)' },
+  { key: 'dead', label: 'Incomplete', color: 'var(--st-dead)' },
+  { key: 'critical', label: 'Critical', color: 'var(--st-critical)', divider: false },
+  { key: 'endangered', label: 'Endangered', color: 'var(--st-endangered)', divider: false },
   { key: 'healthy', label: 'Healthy', color: 'var(--st-healthy)' },
 ];
 
+// Until the charts are drawn, their placeholders say what they're waiting on.
+function trendStatus(msg, failed) {
+  for (const id of ['chart-torrents', 'chart-tb']) {
+    const el = document.getElementById(id);
+    if (el.classList.contains('sa')) continue;  // already drawn
+    el.innerHTML = '<div class="sa-empty' + (failed ? ' sa-failed' : '') + '">' +
+      (failed ? '' : '<span class="mini-spinner"></span>') + esc(msg) + '</div>';
+  }
+}
+
+let trendHashListener = null;
+let trendZoom = null;  // { to(fromMs, toMs), out() } once the trend charts are up
 async function renderTrendCharts(current) {
   const css = getComputedStyle(document.documentElement);
   const resolve = c => c.startsWith('var(') ? css.getPropertyValue(c.slice(4, -1)).trim() : c;
   const series = STATUS_SERIES.map(s => ({ ...s, color: resolve(s.color) }));
+  const tb = n => n.toLocaleString(undefined, { maximumFractionDigits: 0 }) + ' TB';
+  const lastMs = new Date(current.scrape_time).getTime();
+
+  let source;
+  try {
+    source = await parquetTrendSource(lastMs);
+  } catch (e) {
+    console.warn('trend charts: falling back to history.jsonl', e);
+  }
+  if (!source) {
+    trendStatus('The history store isn\u2019t available; loading the plain history (history.jsonl)\u2026');
+    source = await jsonlTrendSource(current);
+  }
+  const firstMs = source.first;
+
+  // Choosing an interval (a range button other than All, or a drag) also opens
+  // the Transitions tab; links, auto-refresh and Zoom out leave the tab alone.
+  // The view is a stack: a range button replaces it, a drag pushes onto it,
+  // "Zoom out" (or a double-click on a chart) pops it.
+  const DAYMS = 864e5;
+  const ranges = [['1D', DAYMS], ['1W', 7 * DAYMS], ['1M', 30 * DAYMS], ['6M', 182 * DAYMS]]
+    .filter(([, ms]) => lastMs - firstMs > ms).concat([['All', lastMs - firstMs]]);
+  const preset = (label, ms) => ({ label, from: Math.max(firstMs, lastMs - ms), to: lastMs });
+  let stack = [preset('All', lastMs - firstMs)];
+
+  const bar = document.getElementById('range-bar');
+  const zoom = document.getElementById('range-zoom');
+  bar.textContent = '';
+  const buttons = ranges.map(([label, ms]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.addEventListener('click', () => { stack = [preset(label, ms)]; show(); if (label !== 'All') setTab('transitions'); });
+    bar.appendChild(b);
+    return [label, b];
+  });
+  bar.hidden = ranges.length < 2;
+  const zoomOut = () => { if (stack.length > 1) stack.pop(); else stack = [preset('All', lastMs - firstMs)]; show(); };
+  // Other charts on the page (the seeders chart) zoom the same view, without changing tab.
+  trendZoom = {
+    to: (from, to) => { stack.push({ label: 'custom', custom: true, from, to }); show(); },
+    out: zoomOut,
+  };
+  document.getElementById('range-zoom-out').onclick = zoomOut;
+
+  const fmtEdge = (t, withTime) => new Date(t).toLocaleString(undefined, withTime
+    ? { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }
+    : { month: 'short', day: 'numeric', year: 'numeric' });
+
+  let ticket = 0;
+  // The view lives in the URL fragment so it can be linked: #range=1W (relative
+  // to the latest scrape whenever it's opened) or #from=…&to=… (fixed instants).
+  // Updated in place, so Back still leaves the page rather than stepping zooms.
+  const isoMin = t => new Date(Math.round(t / 6e4) * 6e4).toISOString().replace(/:00\.000Z$/, 'Z');
+  function writeHash(view) {
+    setUrlParams(view.custom ? { range: null, from: isoMin(view.from), to: isoMin(view.to) }
+      : { range: view.label === 'All' ? null : view.label, from: null, to: null });
+  }
+  function readHash() {
+    const q = urlParams();
+    const r = ranges.find(([label]) => label === q.get('range'));
+    if (r) return [preset(r[0], r[1])];
+    const from = Date.parse(q.get('from')), to = Date.parse(q.get('to'));
+    if (from < to) return [preset('All', lastMs - firstMs), { label: 'custom', custom: true, from, to }];
+    return null;
+  }
+  stack = readHash() || stack;
+  if (trendHashListener) window.removeEventListener('hashchange', trendHashListener);
+  trendHashListener = () => { stack = readHash() || [preset('All', lastMs - firstMs)]; show(); };
+  window.addEventListener('hashchange', trendHashListener);
+
+  async function show() {
+    const view = stack[stack.length - 1];
+    writeHash(view);
+    setTrendView(view.label === 'All' && !view.custom ? null : view, lastMs, source);
+    for (const [l, b] of buttons) b.setAttribute('aria-pressed', String(!view.custom && l === view.label));
+    zoom.hidden = !view.custom;
+    if (view.custom) {
+      const withTime = view.to - view.from < 3 * DAYMS;
+      document.getElementById('range-zoom-label').textContent =
+        fmtEdge(view.from, withTime) + ' – ' + fmtEdge(view.to, withTime);
+    }
+    const mine = ++ticket;
+    trendStatus('Querying the history for this range\u2026');
+    let rows;
+    try {
+      rows = await source.rows(view.from, view.to);
+    } catch (e) {
+      console.error('trend charts', e);
+      return trendStatus('Couldn\u2019t load the history: ' + (e.message || e), true);
+    }
+    if (mine !== ticket) return;  // a later click won
+    const pts = pick => rows.map(r => ({ t: new Date(r.t), span: r.span, v: pick(r) }));
+    const common = {
+      series, domain: [view.from, view.to],
+      onBrush: (from, to) => { stack.push({ label: 'custom', custom: true, from, to }); show(); setTab('transitions'); },
+      onReset: zoomOut,
+    };
+    // Both charts share a time axis; hovering or dragging in one shows in the other.
+    let ca, cb;
+    const mirror = other => ({
+      onHover: t => { const o = other(); if (o) t === null ? o.hoverEnd() : o.hoverAt(t); },
+      onBrushMove: (from, to) => { const o = other(); if (o) from === null ? o.brushEnd() : o.brushAt(from, to); },
+    });
+    ca = stackedArea(document.getElementById('chart-torrents'), {
+      ...common, ...mirror(() => cb), title: 'Torrents by status',
+      latest: { dead: current.dead, critical: current.critical, endangered: current.endangered, healthy: current.healthy },
+      points: pts(r => ({ dead: r.dead, critical: r.critical, endangered: r.endangered, healthy: r.healthy })),
+    });
+    cb = stackedArea(document.getElementById('chart-tb'), {
+      ...common, ...mirror(() => ca), title: 'Data by status (TB)', fmt: tb,
+      latest: { dead: current.dead_tb, critical: current.critical_tb, endangered: current.endangered_tb, healthy: current.healthy_tb },
+      points: pts(r => ({ dead: r.dead_tb, critical: r.critical_tb, endangered: r.endangered_tb, healthy: r.healthy_tb })),
+    });
+  }
+  show();
+}
+
+const STATUS_COLS = 'dead::DOUBLE dead, critical::DOUBLE critical, endangered::DOUBLE endangered, healthy::DOUBLE healthy, ' +
+  'dead_tb, critical_tb, endangered_tb, healthy_tb';
+const HOURMS = 36e5;
+
+// Each view is a query against the finest tier that covers it: hourly for the
+// last 7 days, 6-hourly for the last 90, daily for everything. Buckets are
+// plotted at their middle; the current (incomplete) bucket is left out and the
+// latest hourly row stands for "now". One bucket either side of the view is
+// included so the bands reach its edges.
+async function parquetTrendSource(lastMs) {
+  trendStatus('Loading the query engine\u2026');
+  const db = await import(SITE_ROOT + 'js/db.js');
+  trendStatus('Looking for the history files\u2026');
+  const base = await db.parquetBase();
+  if (!base) return null;
+  const host = new URL(base).host;
+  const mb = n => (n / 1048576).toFixed(1);
+  // bytesTotal is the compressed download size but bytesLoaded counts what's been
+  // decompressed, so only the running count is meaningful.
+  db.onProgress(p => trendStatus('Loading the query engine (DuckDB-WASM): ' + mb(p.bytesLoaded) + ' MB so far\u2026'));
+  trendStatus('Loading the query engine (DuckDB-WASM)\u2026');
+  await db.ready();
+  db.onProgress(null);
+  trendStatus('Reading the history\u2019s time span from ' + host + '\u2026');
+  // ?v= ties each file to this snapshot, so a refresh never reads stale bytes.
+  const pq = name => `read_parquet('${base}${name}?v=${lastMs}')`;
+  const T = { hourly: pq('status_hourly.parquet'), six: pq('status_sixhourly.parquet'), daily: pq('status_daily.parquet') };
+  const [ext] = await db.query(`select
+      (select epoch_ms(min(day)::TIMESTAMP)::DOUBLE from ${T.daily}) as first_day,
+      (select epoch_ms(min(ts))::DOUBLE from ${T.six}) as first_six,
+      (select epoch_ms(min(ts))::DOUBLE from ${T.hourly}) as first_hour`);
+  // Hourly rows are stamped with their hour's start, but the latest one is the
+  // current snapshot: plot it at the scrape time so the bands reach "now".
+  const hourlyT = `case when ts = (select max(ts) from ${T.hourly}) then ${lastMs}::DOUBLE else epoch_ms(ts)::DOUBLE end`;
+  const latestHourly = `(select ${hourlyT} t, 0::DOUBLE span, ${STATUS_COLS} from ${T.hourly} order by ts desc limit 1)`;
+  return {
+    first: ext.first_day,
+    // Every torrent's seeders and leechers in the stored bucket containing ms (else
+    // the nearest), from the finest tier holding it: { label, counts: Map(btih -> { s, l }) }.
+    async statusAt(ms) {
+      const t = pq('torrents.parquet');
+      let b, sql, label;
+      if (ms >= ext.first_hour - HOURMS) {
+        [b] = await db.query(`select epoch_ms(ts)::DOUBLE t from ${T.hourly}
+                              order by (epoch_ms(ts) <= ${ms} and ${ms} < epoch_ms(ts) + ${HOURMS}) desc, abs(epoch_ms(ts) - ${ms}) limit 1`);
+        sql = `select t.btih, x.seeders::DOUBLE s, x.leechers::DOUBLE l from ${pq('hourly.parquet')} x join ${t} t using (tid)
+               where epoch_ms(x.ts) = ${b.t}`;
+        label = new Date(b.t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      } else if (ms >= ext.first_six) {
+        [b] = await db.query(`select epoch_ms(ts)::DOUBLE t, strftime(ts, '%Y-%m') m from ${T.six}
+                              order by (epoch_ms(ts) <= ${ms} and ${ms} < epoch_ms(ts) + ${6 * HOURMS}) desc,
+                                       abs(epoch_ms(ts + interval 3 hour) - ${ms}) limit 1`);
+        sql = `select t.btih, round(x.seeders_avg)::DOUBLE s, round(x.leechers_avg)::DOUBLE l from ${pq(`sixhourly/${b.m}.parquet`)} x
+               join ${t} t using (tid) where epoch_ms(x.ts) = ${b.t}`;
+        label = new Date(b.t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric' }) + '–' +
+          new Date(b.t + 6 * HOURMS).toLocaleTimeString(undefined, { hour: 'numeric' }) + ' (average)';
+      } else {
+        [b] = await db.query(`select epoch_ms(day::TIMESTAMP)::DOUBLE t, year(day)::INTEGER y from ${T.daily}
+                              order by (epoch_ms(day::TIMESTAMP) <= ${ms} and ${ms} < epoch_ms(day::TIMESTAMP) + ${24 * HOURMS}) desc,
+                                       abs(epoch_ms(day::TIMESTAMP + interval 12 hour) - ${ms}) limit 1`);
+        sql = `select t.btih, round(x.seeders_avg)::DOUBLE s, round(x.leechers_avg)::DOUBLE l from ${pq(`daily/${b.y}.parquet`)} x
+               join ${t} t using (tid) where epoch_ms(x.day::TIMESTAMP) = ${b.t}`;
+        label = new Date(b.t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) + ' (average)';
+      }
+      const rows = await db.query(sql);
+      return { label, counts: new Map(rows.map(r => [r.btih, { s: r.s, l: r.l }])) };
+    },
+    // Seeders over time for a few torrents, from the finest tier covering
+    // [from, to]: { series: Map(btih -> [{ t, v }]), bucket: averaging bucket in ms (0 for hourly) }.
+    async seriesFor(btihs, from, to, nowRows) {
+      const ids = btihs.filter(b => /^[0-9a-f]{40}$/.test(b)).map(b => `'${b}'`).join(',');
+      if (!ids) return { series: new Map(), bucket: 0 };
+      const len = to - from, tt = pq('torrents.parquet');
+      const files = names => `read_parquet([${names.map(n => `'${base}${n}?v=${lastMs}'`).join(', ')}])`;
+      const ym = ms => new Date(ms).toISOString().slice(0, 7);
+      let sql, bucket;
+      if (from >= ext.first_hour - HOURMS && len <= 8 * 864e5) {
+        bucket = HOURMS;
+        sql = `select tt.btih, ${hourlyT} t, x.seeders::DOUBLE v from ${pq('hourly.parquet')} x join ${tt} tt using (tid)
+               where tt.btih in (${ids})`;
+      } else if (from >= ext.first_six && len <= 120 * 864e5) {
+        bucket = 6 * HOURMS;
+        const months = [];
+        for (let d = new Date(ym(Math.max(from - bucket, ext.first_six)) + '-01T00:00Z'); d.getTime() <= Math.min(to, lastMs); d.setUTCMonth(d.getUTCMonth() + 1))
+          months.push(`sixhourly/${ym(d.getTime())}.parquet`);
+        sql = `select tt.btih, epoch_ms(x.ts + interval 3 hour)::DOUBLE t, x.seeders_avg::DOUBLE v
+               from ${files(months)} x join ${tt} tt using (tid)
+               where tt.btih in (${ids}) and epoch_ms(x.ts) + ${bucket} <= ${lastMs}`;
+      } else {
+        bucket = 24 * HOURMS;
+        const years = [];
+        for (let y = new Date(Math.max(from - bucket, ext.first_day)).getUTCFullYear(); y <= new Date(Math.min(to, lastMs)).getUTCFullYear(); y++)
+          years.push(`daily/${y}.parquet`);
+        sql = `select tt.btih, epoch_ms(x.day::TIMESTAMP + interval 12 hour)::DOUBLE t, x.seeders_avg::DOUBLE v
+               from ${files(years)} x join ${tt} tt using (tid)
+               where tt.btih in (${ids}) and epoch_ms(x.day::TIMESTAMP) + ${bucket} <= ${lastMs}`;
+      }
+      const rows = await db.query(`select * from (${sql}) where t between ${from - bucket} and ${to + bucket} order by t`);
+      const series = new Map(btihs.map(b => [b, []]));
+      for (const r of rows) series.get(r.btih)?.push({ t: r.t, v: r.v });
+      // Buckets stop at the last complete one; the latest scrape stands for "now".
+      if (bucket > HOURMS && to >= lastMs - bucket)
+        for (const r of nowRows) series.get(r.btih)?.push({ t: lastMs, v: r.live_seeders >= 0 ? r.live_seeders : null });
+      return { series, bucket: bucket === HOURMS ? 0 : bucket };
+    },
+    rows(from, to) {
+      const len = to - from;
+      let sql;
+      if (from >= ext.first_hour - HOURMS && len <= 8 * 864e5) {
+        sql = `select ${hourlyT} t, 0::DOUBLE span, ${STATUS_COLS} from ${T.hourly}`;
+        return db.query(`select * from (${sql}) where t between ${from - HOURMS} and ${to + HOURMS} order by t`);
+      }
+      const [bucket, q] = (from >= ext.first_six && len <= 120 * 864e5)
+        ? [6 * HOURMS, `select epoch_ms(ts + interval 3 hour)::DOUBLE t, ${6 * HOURMS}::DOUBLE span, ${STATUS_COLS} from ${T.six}
+             where ts < (select time_bucket(interval 6 hour, max(ts)) from ${T.hourly})`]
+        : [24 * HOURMS, `select epoch_ms(day::TIMESTAMP + interval 12 hour)::DOUBLE t, ${24 * HOURMS}::DOUBLE span, ${STATUS_COLS} from ${T.daily}
+             where day < (select max(ts)::DATE from ${T.hourly})`];
+      return db.query(`select * from (${q} union all ${latestHourly})
+                       where t between ${from - bucket} and ${to + bucket} order by t`);
+    },
+  };
+}
+
+async function jsonlTrendSource(current) {
   let rows = [];
   try {
     const h = await loadHistoryText();
     rows = h.text.split('\n').filter(l => l.trim()).map(l => JSON.parse(l));
   } catch (e) { /* no history: draw from the current snapshot alone */ }
-  // The table's snapshot is the source of truth for "now".
   if (!rows.length || rows[rows.length - 1].scrape_time < current.scrape_time) rows.push(current);
-  const pts = (pick) => rows.map(r => ({ t: new Date(r.scrape_time), v: pick(r) }));
-  stackedArea(document.getElementById('chart-torrents'), {
-    title: 'Torrents by status',
-    series,
-    points: pts(r => ({ dead: r.dead, critical: r.critical, endangered: r.endangered, healthy: r.healthy })),
-  });
-  const tb = n => n.toLocaleString(undefined, { maximumFractionDigits: 0 }) + ' TB';
-  stackedArea(document.getElementById('chart-tb'), {
-    title: 'Data by status (TB)',
-    series,
-    fmt: tb,
-    points: pts(r => ({ dead: r.dead_tb, critical: r.critical_tb, endangered: r.endangered_tb, healthy: r.healthy_tb })),
+  const all = rows.map(r => ({ ...r, t: new Date(r.scrape_time).getTime(), span: 0 }));
+  return {
+    first: all[0].t,
+    // One sample either side of the view, so the bands reach its edges.
+    rows: async (from, to) => {
+      const i = Math.max(0, all.findIndex(r => r.t >= from) - 1);
+      let j = all.findIndex(r => r.t > to);
+      j = j < 0 ? all.length : j + 1;
+      return all.slice(i, j);
+    },
+  };
+}
+
+/* "Transitions only": each torrent's status at the start of the chart's time
+   range against its status at the end (the live snapshot when the range ends
+   now), keeping only the torrents whose status differs. */
+const transitions = { view: null, lastMs: 0, source: null, map: new Map(), key: '', ready: false, ticket: 0,
+  fromLabel: '', toLabel: '' };
+// 1d 2h 45m (zero parts left out; at least minutes)
+function fmtInterval(ms) {
+  let m = Math.round(ms / 6e4);
+  const d = Math.floor(m / 1440); m -= d * 1440;
+  const h = Math.floor(m / 60); m -= h * 60;
+  return [d && d + 'd', h && h + 'h', (m || (!d && !h)) && m + 'm'].filter(Boolean).join(' ');
+}
+const statusOf = s => (s === null || s === undefined || s < 0) ? 'unknown'
+  : s === 0 ? 'dead' : s <= 2 ? 'critical' : s <= 5 ? 'endangered' : 'healthy';
+
+function transitionsActive() {
+  return transitions.ready && !!transitions.view && currentTab === 'transitions';
+}
+
+function setTrendView(view, lastMs, source) {
+  const can = !!(source && source.statusAt);
+  Object.assign(transitions, { view: can ? view : null, lastMs, source });
+  // The Transitions tab compares a range's start and end, so it needs one.
+  const tab = document.getElementById('tab-transitions');
+  const on = can && !!view;
+  tab.disabled = !on;
+  tab.textContent = 'Transitions (' + (on ? 'selected interval: ' + fmtInterval(view.to - view.from)
+    : 'select a time interval') + ')';
+  tab.title = !can ? 'Needs the history store, which this data source does not have'
+    : on ? 'Torrents whose status changed during the selected time range'
+    : 'Pick a time range above (a range button, or drag across a chart)';
+  if (!on && currentTab === 'transitions') { currentTab = 'states'; applyTab(); }
+  onTransitionsToggle();
+}
+
+async function onTransitionsToggle() {
+  const v = transitions.view;
+  if (currentTab !== 'transitions' || !v) {
+    transitions.ready = false;
+    return render();
+  }
+  const key = v.from + '-' + v.to + '@' + transitions.lastMs;
+  if (transitions.ready && transitions.key === key) return render();
+  transitions.ready = false;
+  const mine = ++transitions.ticket;
+  render();  // shows 'Comparing…' while the queries run
+  const endsNow = v.to >= transitions.lastMs - 30 * 6e4;
+  const [a, b] = await Promise.all([transitions.source.statusAt(v.from), endsNow ? null : transitions.source.statusAt(v.to - 1)]);
+  if (mine !== transitions.ticket) return;  // the range changed meanwhile
+  const none = { s: null, l: null };
+  transitions.map = new Map(allRows.map(r => {
+    const from = a.counts.get(r.btih) || none;
+    const to = b ? (b.counts.get(r.btih) || none) : { s: r.live_seeders, l: r.live_leechers };
+    return [r.btih, { old: statusOf(from.s), new: b ? statusOf(to.s) : r.danger, s0: from.s, s1: to.s, l0: from.l, l1: to.l }];
+  }));
+  Object.assign(transitions, { key, ready: true, fromLabel: a.label, toLabel: b ? b.label : 'now' });
+  render();
+}
+
+/* Auto-refresh: check for a new snapshot about a minute after the next scrape
+   is due (~15 min after the last), then every 2 minutes until one arrives. New
+   data redraws everything; relative ranges (1D, 1W…) move with it, dragged
+   ranges stay put, and the filters stay as they are. */
+const SCRAPE_EVERY = 15 * 6e4;
+let refreshTimer = null;
+
+function scheduleRefresh() {
+  clearTimeout(refreshTimer);
+  if (!document.getElementById('f-autorefresh').checked || !currentStats) return;
+  const due = new Date(currentStats.scrape_time).getTime() + SCRAPE_EVERY + 6e4;
+  refreshTimer = setTimeout(refreshData, Math.max(2 * 6e4, due - Date.now()));
+}
+
+async function refreshData() {
+  if (document.hidden) return;  // picked up again when the tab is shown
+  try {
+    const d = await loadSwarmData();
+    if (d.stats.scrape_time > currentStats.scrape_time) {
+      const wrap = document.querySelector('.table-wrap');
+      const scroll = wrap.scrollTop;
+      showSnapshot(d);
+      render();
+      wrap.scrollTop = scroll;
+    }
+  } catch (e) {
+    console.warn('auto-refresh: could not fetch new data', e);
+  }
+  scheduleRefresh();
+}
+
+function onAutoRefreshToggle() {
+  filtersToUrl();
+  scheduleRefresh();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !document.getElementById('f-autorefresh').checked || !currentStats) return;
+  if (Date.now() > new Date(currentStats.scrape_time).getTime() + SCRAPE_EVERY + 6e4) refreshData();
+});
+
+/* States | Transitions tabs, each with its own filter bar. */
+function applyTab() {
+  for (const name of ['states', 'transitions'])
+    document.getElementById('tab-' + name).setAttribute('aria-selected', String(name === currentTab));
+  document.getElementById('states-controls').hidden = currentTab !== 'states';
+  document.getElementById('transitions-controls').hidden = currentTab !== 'transitions';
+}
+let jumpFilled = false;  // States filters were filled in by a Transitions row click
+function setTab(name) {
+  if (name === currentTab) return;
+  if (name === 'transitions' && jumpFilled) {
+    for (const id of Object.values(FILTER_KEYS)) document.getElementById(id).value = '';
+    jumpFilled = false;
+  }
+  currentTab = name;
+  applyTab();
+  onTransitionsToggle();
+}
+
+/* On the Transitions tab, clicking a row opens States with filters drawn from
+   that torrent: its name up to the first digit (the collection's prefix, e.g.
+   'annas_archive_data__aacid__upload_files_magazines__'), its exact size as
+   min and max GB, and its current status, source and type. That usually
+   leaves just that torrent; clearing filters widens it from there. The jump gets its own
+   history entry, so Back returns to the transitions list. */
+document.getElementById('tbody').addEventListener('click', e => {
+  if (currentTab !== 'transitions' || e.target.closest('button, a, input, label')) return;
+  const tr = e.target.closest('tr[data-i]');
+  const r = tr && filtered[+tr.dataset.i];
+  if (!r) return;
+  history.pushState(null, '', location.href);
+  document.getElementById('f-search').value = r.name.match(/^\D*/)[0] || r.name;
+  document.getElementById('f-danger').value = r.danger;
+  document.getElementById('f-source').value = r.source;
+  document.getElementById('f-type').value = r.is_metadata ? 'metadata' : 'content';
+  document.getElementById('f-min').value = r.data_size_gb;
+  document.getElementById('f-max').value = r.data_size_gb;
+  for (const id of ['f-anna-min', 'f-anna-max']) document.getElementById(id).value = '';
+  setTab('states');
+  jumpFilled = true;
+  document.querySelector('.tabs').scrollIntoView({ block: 'start', behavior: 'smooth' });
+});
+
+/* Seeders over time (States tab only): when the table lists 1 to 8 torrents,
+   one line per torrent over the chosen range (the whole history on All). Eight
+   is the most series the categorical palette keeps distinguishable. The
+   Transitions tab is for finding a torrent; clicking it opens States, where
+   the filters decide what related torrents to plot. */
+const SERIES_COLORS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+const MAX_LINES = SERIES_COLORS.length;
+let seedTimer = null, seedKey = '', seedTicket = 0;
+
+/* With more than 8 rows, a Plot column lets readers pick up to 8 to chart.
+   Each pick keeps its color slot while checked. Picks live in the URL as
+   info-hash prefixes (stable whatever the sort, filters or data), each at its
+   color slot's position. */
+const plotSel = new Map();   // btih -> color slot
+const PLOT_ID_LEN = 10;
+const plotColumn = () => currentTab === 'states' && filtered.length > MAX_LINES;
+function freeSlot() {
+  const used = new Set(plotSel.values());
+  for (let i = 0; i < MAX_LINES; i++) if (!used.has(i)) return i;
+  return -1;
+}
+function plotCell(r) {
+  const slot = plotSel.get(r.btih);
+  const on = slot !== undefined;
+  return '<td class="plot-col"><label class="plot-pick"><input type="checkbox" class="plot-box" data-btih="' + r.btih + '"' +
+    (on ? ' checked' : plotSel.size >= MAX_LINES ? ' disabled' : '') + '>' +
+    '<span class="plot-swatch"' + (on ? ' style="background:' + SERIES_COLORS[slot] + '"' : '') + '></span></label></td>';
+}
+document.getElementById('tbody').addEventListener('change', e => {
+  const box = e.target.closest('.plot-box');
+  if (!box) return;
+  const btih = box.dataset.btih;
+  if (box.checked && plotSel.size < MAX_LINES) plotSel.set(btih, freeSlot());
+  else plotSel.delete(btih);
+  plotPicksChanged();
+});
+
+// Refresh every visible box (swatches, disabling once 8 are picked), the
+// Clear plotted buttons, the URL and the chart.
+function plotPicksChanged() {
+  for (const b of document.querySelectorAll('#tbody .plot-box')) {
+    const slot = plotSel.get(b.dataset.btih);
+    b.checked = slot !== undefined;
+    b.disabled = slot === undefined && plotSel.size >= MAX_LINES;
+    b.nextElementSibling.style.background = slot === undefined ? '' : SERIES_COLORS[slot];
+  }
+  updateClearPlotted();
+  filtersToUrl();
+  scheduleSeedHistory();
+}
+// 'Clear plotted' shows only while the Plot column is out and something is checked.
+function updateClearPlotted() {
+  const show = plotColumn() && plotSel.size > 0;
+  for (const b of document.querySelectorAll('.plot-clear')) b.hidden = !show;
+}
+function clearPlotted() {
+  plotSel.clear();
+  plotPicksChanged();
+}
+
+function scheduleSeedHistory() {
+  clearTimeout(seedTimer);
+  seedTimer = setTimeout(showSeedHistory, 250);  // typing in search re-renders on every key
+}
+
+async function showSeedHistory() {
+  const panel = document.getElementById('seed-history');
+  const body = document.getElementById('seed-history-body');
+  const src = transitions.source;
+  const picking = plotColumn();
+  const rows = picking ? filtered.filter(r => plotSel.has(r.btih)) : filtered.slice();
+  const color = (r, i) => SERIES_COLORS[picking ? plotSel.get(r.btih) : i];
+  if (currentTab !== 'states' || !filtered.length || !src || !src.seriesFor) {
+    panel.hidden = true; seedKey = '';
+    return;
+  }
+  panel.hidden = false;
+  if (seedCollapsed) { seedKey = ''; return; }  // nothing to load while hidden
+  if (!rows.length) {
+    seedKey = '';
+    body.innerHTML = '<div class="sa-empty">Check up to ' + MAX_LINES +
+      ' torrents in the Plot column to chart their seeders over time.</div>';
+    return;
+  }
+  const v = transitions.view;
+  const [from, to] = v ? [v.from, v.to] : [src.first, transitions.lastMs];
+  const key = rows.map((r, i) => r.btih + color(r, i)).join() + '|' + from + '|' + to + '|' + transitions.lastMs;
+  if (key === seedKey) return;
+  seedKey = key;
+  const mine = ++seedTicket;
+  body.innerHTML = '<div class="sa-empty"><span class="mini-spinner"></span>Loading seeder history for ' +
+    rows.length + (rows.length === 1 ? ' torrent' : ' torrents') + '…</div>';
+  let res;
+  try {
+    res = await src.seriesFor(rows.map(r => r.btih), from, to, rows);
+  } catch (e) {
+    console.error('seeder history', e);
+    if (mine === seedTicket) body.innerHTML = '<div class="sa-empty sa-failed">Couldn’t load seeder history: ' + esc(String(e.message || e)) + '</div>';
+    return;
+  }
+  if (mine !== seedTicket) return;  // the list or range changed meanwhile
+  lineChart(body, {
+    domain: [from, to],
+    onBrush: (a, b) => trendZoom && trendZoom.to(a, b),
+    onReset: () => trendZoom && trendZoom.out(),
+    bucketMs: res.bucket,
+    series: rows.map((r, i) => ({ key: r.btih, label: r.name, color: color(r, i), points: res.series.get(r.btih) || [] })),
   });
 }
+
+/* The Seeders over time panel collapses to its title bar; remembered in this browser. */
+let seedCollapsed = false;
+try { seedCollapsed = localStorage.getItem('ator.seedHistoryHidden') === '1'; } catch (e) { /* private mode */ }
+function applySeedCollapsed() {
+  document.getElementById('seed-history-body').hidden = seedCollapsed;
+  const btn = document.getElementById('seed-toggle');
+  btn.textContent = seedCollapsed ? 'Show' : 'Hide';
+  btn.setAttribute('aria-expanded', String(!seedCollapsed));
+}
+function toggleSeedHistory() {
+  seedCollapsed = !seedCollapsed;
+  try { localStorage.setItem('ator.seedHistoryHidden', seedCollapsed ? '1' : '0'); } catch (e) { /* private mode */ }
+  applySeedCollapsed();
+  seedKey = '';
+  if (!seedCollapsed) showSeedHistory();
+}
+applySeedCollapsed();

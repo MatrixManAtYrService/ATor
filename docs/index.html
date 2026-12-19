@@ -3,84 +3,71 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ATor — Torrent Swarm Triage</title>
+<title>Anna's Archive Torrent Swarm Browser</title>
 <link rel="stylesheet" href="css/shared.css">
 <link rel="stylesheet" href="css/dashboard.css">
 </head>
 <body>
 <script src="js/shared.js"></script>
 <script src="js/stackchart.js"></script>
-<script>injectNav('dashboard');</script>
+<script src="js/linechart.js"></script>
+<script>injectAsOf();</script>
 
 <div class="container">
   <div class="header-row">
     <div class="header">
-      <h1><span>&#9760;</span> Torrent Swarm Triage</h1>
-      <div class="subtitle">Live health dashboard for Anna's Archive torrent swarm.</div>
+      <h1><a class="home-link" href="./" title="Reset every view, filter and selection">Anna's Archive<br>Torrent Swarm Browser</a></h1>
       <div class="scrape-time">Last Scrape: <span id="h-time">loading&hellip;</span> ago &middot; <span id="h-total">&mdash;</span> torrents</div>
+      <div class="more-info">For more info visit <a href="https://project-elyx.github.io/ATor/">project-elyx.github.io/ATor</a></div>
     </div>
     <div class="stats-wrap">
-      <div class="trend-chart" id="chart-torrents"><div class="sa-empty">Loading trend&hellip;</div></div>
-      <div class="trend-chart" id="chart-tb"><div class="sa-empty">Loading trend&hellip;</div></div>
-    </div>
-    <div class="help-box">
-      <h3>How to help save the archive</h3>
-      <ol>
-        <li>Find a torrent below marked <span class="badge badge-dead">dead</span> or <span class="badge badge-critical">critical</span> that fits your available disk space</li>
-        <li>Click <strong>copy</strong> to grab its magnet link</li>
-        <li>Paste the magnet link into your torrent client (qBittorrent, Transmission, Deluge, etc.)</li>
-        <li>Keep seeding. Every seeder matters</li>
-      </ol>
-      <p style="margin-top:8px;color:var(--text2)">Swarm data refreshes automatically about every 15 minutes; the badge at the top right shows when it was last scraped. Code: <a href="https://github.com/MatrixManAtYrService/ATor">this fork</a> of <a href="https://github.com/Project-ELYX/ATor">Project-ELYX/ATor</a>.</p>
-    </div>
-    <div class="bulk-gen" id="bulk-gen">
-      <div class="bulk-gen-inner">
-        <div class="bulk-top">
-          <div class="bulk-title"><span class="icon icon-zap"></span> Seed Generator</div>
-          <p class="bulk-desc">How much space can you give? We'll pick the most critical torrents that fit.</p>
+      <div class="range-controls">
+        <label class="filter-check" title="Fetch new data about a minute after each scrape (every ~15 minutes)">
+          <input type="checkbox" id="f-autorefresh" checked onchange="onAutoRefreshToggle()"> Auto-refresh
+        </label>
+        <div class="range-zoom" id="range-zoom" hidden>
+          <span>Zoomed to <strong id="range-zoom-label"></strong></span>
+          <button type="button" id="range-zoom-out">Zoom out</button>
         </div>
-        <div class="bulk-inputs">
-          <div class="bulk-space-row">
-            <input type="number" id="bulk-space" placeholder="e.g. 500" min="0" step="any">
-            <select id="bulk-unit">
-              <option value="gb">GB</option>
-              <option value="tb">TB</option>
-            </select>
-          </div>
-          <select id="bulk-strategy">
-            <option value="mixed-rescue">Mixed rescue (recommended)</option>
-            <option value="danger-first">Most endangered first</option>
-            <option value="anna-formula">Anna's seeding formula</option>
-            <option value="smallest-first">Smallest first (seed more files)</option>
-            <option value="biggest-impact">Biggest rescue first</option>
-          </select>
-          <label class="bulk-skip-dead"><input type="checkbox" id="bulk-skip-dead"> Skip dead</label>
-          <button class="btn btn-primary" id="bulk-gen-btn" onclick="generateBulk()">Generate</button>
-          <button class="btn btn-sm" id="bulk-clear-btn" onclick="clearBulk()" style="display:none">&#10005; Clear</button>
-        </div>
+        <div class="range-bar" id="range-bar" role="group" aria-label="Time range" hidden></div>
       </div>
-    </div>
-    <div class="bulk-result" id="bulk-result" style="display:none">
-      <div class="bulk-result-inner">
-        <div class="bulk-stats-row">
-          <div class="stat-card"><div class="num" id="bulk-count">&mdash;</div><div class="lbl">Torrents</div></div>
-          <div class="stat-card"><div class="num" id="bulk-size">&mdash;</div><div class="lbl">Size</div></div>
-          <div class="stat-card dead"><div class="num" id="bulk-dead">&mdash;</div><div class="lbl">Dead</div></div>
-          <div class="stat-card critical"><div class="num" id="bulk-crit">&mdash;</div><div class="lbl">Critical</div></div>
-        </div>
-        <div class="bulk-actions">
-          <button class="btn btn-primary btn-sm" onclick="downloadBulkMagnets()"><span class="icon icon-sm icon-download"></span> Download</button>
-          <button class="btn btn-sm" onclick="copyBulkMagnets()"><span class="icon icon-sm icon-heart-plus"></span> Copy All</button>
-        </div>
-      </div>
+      <div class="trend-chart" id="chart-torrents"><div class="sa-empty"><span class="mini-spinner"></span>Loading the latest snapshot&hellip;</div></div>
+      <div class="trend-chart" id="chart-tb"><div class="sa-empty"><span class="mini-spinner"></span>Loading the latest snapshot&hellip;</div></div>
     </div>
   </div>
 
-  <div class="controls">
+  <div class="tabs" role="tablist" aria-label="Table view">
+    <button type="button" role="tab" id="tab-states" aria-selected="true" onclick="setTab('states')">States</button>
+    <button type="button" role="tab" id="tab-transitions" aria-selected="false" onclick="setTab('transitions')" disabled>Transitions (select a time interval)</button>
+  </div>
+
+  <div class="controls" id="transitions-controls" hidden>
+    <fieldset class="status-bank" id="f-old">
+      <legend>Old status</legend>
+        <label class="chip"><input type="checkbox" value="dead" checked onchange="render()"><span class="badge badge-dead">incomplete</span></label>
+        <label class="chip"><input type="checkbox" value="critical" checked onchange="render()"><span class="badge badge-critical">critical</span></label>
+        <label class="chip"><input type="checkbox" value="endangered" checked onchange="render()"><span class="badge badge-endangered">endangered</span></label>
+        <label class="chip"><input type="checkbox" value="healthy" checked onchange="render()"><span class="badge badge-healthy">healthy</span></label>
+        <label class="chip"><input type="checkbox" value="unknown" checked onchange="render()"><span class="badge badge-unknown">unknown</span></label>
+    </fieldset>
+    <span class="transition-arrow">&rarr;</span>
+    <fieldset class="status-bank" id="f-new">
+      <legend>New status</legend>
+        <label class="chip"><input type="checkbox" value="dead" checked onchange="render()"><span class="badge badge-dead">incomplete</span></label>
+        <label class="chip"><input type="checkbox" value="critical" checked onchange="render()"><span class="badge badge-critical">critical</span></label>
+        <label class="chip"><input type="checkbox" value="endangered" checked onchange="render()"><span class="badge badge-endangered">endangered</span></label>
+        <label class="chip"><input type="checkbox" value="healthy" checked onchange="render()"><span class="badge badge-healthy">healthy</span></label>
+        <label class="chip"><input type="checkbox" value="unknown" checked onchange="render()"><span class="badge badge-unknown">unknown</span></label>
+    </fieldset>
+    <button class="btn" onclick="exportMagnets()"><span class="icon icon-sm icon-download"></span> Export Magnets</button>
+    <button class="btn" onclick="exportCSV()"><span class="icon icon-sm icon-download"></span> Export CSV</button>
+  </div>
+
+  <div class="controls" id="states-controls">
     <input type="text" class="search-box" id="f-search" placeholder="Search by name&hellip;" oninput="render()">
     <select id="f-danger" onchange="render()">
       <option value="">All Danger Levels</option>
-      <option value="dead">Dead (0)</option>
+      <option value="dead">Incomplete (0 seeders)</option>
       <option value="critical">Critical (1&ndash;2)</option>
       <option value="endangered">Endangered (3&ndash;5)</option>
       <option value="healthy">Healthy (&gt;5)</option>
@@ -106,9 +93,18 @@
     </select>
     <button class="btn" onclick="exportMagnets()"><span class="icon icon-sm icon-download"></span> Export Magnets</button>
     <button class="btn" onclick="exportCSV()"><span class="icon icon-sm icon-download"></span> Export CSV</button>
+    <button class="btn plot-clear" onclick="clearPlotted()" hidden>Clear plotted</button>
   </div>
 
   <div class="count-line" id="count-line"></div>
+
+  <div class="trend-chart seed-history" id="seed-history" hidden>
+    <div class="sa-head">
+      <div class="sa-title">Seeders over time</div>
+      <button type="button" class="sa-table-btn" id="seed-toggle" onclick="toggleSeedHistory()">Hide</button>
+    </div>
+    <div id="seed-history-body"></div>
+  </div>
 
   <div class="loading" id="loading">
     <div class="spinner"></div>
@@ -118,11 +114,13 @@
   <div class="table-wrap" id="table-wrap" style="display:none">
     <table>
       <thead><tr>
-        <th data-col="danger" onclick="setSort('danger')">Status <span class="icon icon-info th-info" title="Danger level based on live seeder count: dead (0), critical (1-2), endangered (3-5), healthy (>5)"></span></th>
+        <th id="th-plot" class="plot-col" hidden>Plot <span class="icon icon-info th-info" title="Check up to 8 torrents to chart their seeders over time"></span></th>
+        <th data-col="old_danger" id="th-old-status" onclick="setSort('old_danger')" hidden>Old status <span class="icon icon-info th-info" title="Status at the start of the selected time range"></span></th>
+        <th data-col="danger" id="th-status" onclick="setSort('danger')"><span id="th-status-label">Status</span> <span class="icon icon-info th-info" title="Danger level based on live seeder count: incomplete (0: nobody has the whole torrent), critical (1-2), endangered (3-5), healthy (>5)"></span></th>
         <th data-col="live_seeders" onclick="setSort('live_seeders')">Seeders <span class="icon icon-info th-info" title="Current number of people seeding the complete torrent"></span></th>
         <th data-col="change" onclick="setSort('change')">Change <span class="icon icon-info th-info" title="Seeder count change since last scrape (every 6 hours)"></span></th>
         <th data-col="live_leechers" onclick="setSort('live_leechers')">Leechers <span class="icon icon-info th-info" title="People currently downloading or sharing partial data"></span></th>
-        <th data-col="swarm_state" onclick="setSort('swarm_state')">Swarm <span class="icon icon-info th-info" title="need seeds = overwhelmed by demand, fragments = dead but partial data being shared, stable = supply meets demand, gone = no peers at all"></span></th>
+        <th data-col="swarm_state" onclick="setSort('swarm_state')">Swarm <span class="icon icon-info th-info" title="need seeds = overwhelmed by demand, fragments = incomplete, but partial data is being shared, stable = supply meets demand, gone = no peers at all"></span></th>
         <th data-col="old_seeders" onclick="setSort('old_seeders')">Baseline <span class="icon icon-info th-info" title="Seeder count from Anna's Archive catalog (the original baseline before live scraping)"></span></th>
         <th data-col="data_size_gb" onclick="setSort('data_size_gb')">Size GB <span class="icon icon-info th-info" title="Total size of the torrent data in gigabytes"></span></th>
         <th data-col="anna_score" onclick="setSort('anna_score')">Anna Score <span class="icon icon-info th-info" title="Anna's seeding priority formula: lower = more urgent"></span></th>
@@ -134,11 +132,6 @@
     </table>
   </div>
 
-  <div class="footer">
-    <strong>ATor:</strong> Helping to preserve humanity's library, one torrent at a time.<br>
-    Seeding formula: <code>(seeders + 0.1 &times; leechers) &times; size_fraction + random(0, 2)</code> from Anna's Archive torrent page.<br>
-    Tool: <a href="https://github.com/Project-ELYX/ATor">github.com/Project-ELYX/ATor</a> &middot; Data: Anna's Archive combined torrent catalog (Dec 10 2026 baseline), rolling updates.
-  </div>
 </div>
 
 <script src="js/dashboard.js"></script>

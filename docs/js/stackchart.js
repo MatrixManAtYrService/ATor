@@ -2,15 +2,26 @@
  *
  * stackedArea(el, {
  *   title,                      // shown above the chart, names what is stacked
- *   series: [{ key, label, color }],   // bottom of the stack first
- *   points: [{ t: Date, v: { key: number } }],   // any spacing; x is real time
+ *   series: [{ key, label, color, divider }],   // bottom of the stack first; divider: false
+ *                               // drops the line between this band and the one above
+ *   points: [{ t: Date, v: { key: number }, span? }],   // any spacing; x is real time;
+ *                               // span (ms): the point summarizes a bucket that long, centred on t
+ *   domain: [fromMs, toMs],     // x range (default: the points' extent); points outside are clipped
+ *   onBrush: (fromMs, toMs) => void,   // drag across the plot to choose a range
+ *   onReset: () => void,        // double-click the plot
+ *   onHover: (ms | null) => void,      // the hovered sample's time; null on leave
+ *   onBrushMove: (fromMs, toMs) | (null) => void,   // a drag in progress; null when it ends
+ * })
+ * returns { hoverAt(ms), hoverEnd(), brushAt(fromMs, toMs), brushEnd() } so two
+ * charts on the same time axis can mirror each other's crosshair and selection.
+ *   latest: { key: number },  // legend values (default: the last point)
  *   fmt: n => string,           // value formatter for legend, tooltip, table (default: full number)
  *   axisFmt: n => string,       // y-axis tick formatter (default: compact, 12K)
- * })
  *
- * Bands are separated by a 2px surface-colored gap; labels inside a band only
+ * Bands are separated by a 2px surface-colored line (unless a series opts out); labels inside a band only
  * when they fit; hover anywhere in the plot for a crosshair readout of every
- * band at the nearest sample; "Table" toggles a table of the same numbers.
+ * band at the nearest sample; drag to select a time range, double-click to
+ * step back out; "Table" toggles a table of the same numbers.
  */
 (function () {
   const NS = 'http://www.w3.org/2000/svg';
@@ -53,6 +64,18 @@
   const HOUR = 3600e3, DAY = 24 * HOUR;
   function timeTicks(t0, t1, maxTicks) {
     const span = t1 - t0;
+    if (span / (14 * DAY) > maxTicks) {
+      // Months: first of the month, every k months.
+      const months = span / (30.4 * DAY);
+      const k = [1, 2, 3, 6, 12].find(m => months / m <= maxTicks) || 12;
+      const d = new Date(t0); d.setHours(0, 0, 0, 0); d.setDate(1);
+      const ticks = [];
+      while (d.getTime() <= t1) {
+        if (d.getTime() >= t0 && d.getMonth() % k === 0) ticks.push(d.getTime());
+        d.setMonth(d.getMonth() + 1);
+      }
+      return { ticks, step: 30 * DAY };
+    }
     const steps = [HOUR, 2 * HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 7 * DAY, 14 * DAY, 30 * DAY];
     const step = steps.find(s => span / s <= maxTicks) || 60 * DAY;
     // Align to local midnight-based boundaries.
@@ -65,6 +88,10 @@
   }
   function tickLabel(t, step) {
     const d = new Date(t);
+    if (step >= 30 * DAY)
+      return d.getMonth() === 0
+        ? d.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })
+        : d.toLocaleDateString(undefined, { month: 'short' });
     if (step >= DAY || (d.getHours() === 0 && d.getMinutes() === 0))
       return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
     return d.toLocaleTimeString(undefined, { hour: 'numeric' });
@@ -72,8 +99,21 @@
   function fullTime(t) {
     return new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   }
+  // A point's time as a reader should see it: a day, a bucket, or an instant.
+  function pointTime(p) {
+    const t = p.t.getTime();
+    if (!p.span) return fullTime(t);
+    const a = new Date(t - p.span / 2), b = new Date(t + p.span / 2);
+    if (p.span >= DAY) return a.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) + ' (average)';
+    return a.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric' }) + ' – ' +
+      b.toLocaleTimeString(undefined, { hour: 'numeric' }) + ' (average)';
+  }
+  let clipSeq = 0;
 
   window.stackedArea = function (root, opts) {
+    // Mirroring hooks; each draw() points them at its own elements.
+    const link = { hoverAt() {}, hoverEnd() {}, brushAt() {}, brushEnd() {} };
+    const emit = (name, ...args) => opts[name] && opts[name](...args);
     const { title, series, fmt = n => n.toLocaleString(undefined, { maximumFractionDigits: 0 }), axisFmt = compact } = opts;
     const points = opts.points.slice().sort((a, b) => a.t - b.t);
     root.textContent = '';
@@ -85,13 +125,14 @@
     tableBtn.type = 'button';
     tableBtn.setAttribute('aria-expanded', 'false');
 
-    // Legend: one entry per band, with its latest value (top of stack first).
+    // Legend: one entry per band, with its current value (top of stack first).
     const last = points[points.length - 1];
+    const now = opts.latest || (last && last.v);
     const legend = el('div', 'sa-legend', root);
     for (const s of series.slice().reverse()) {
       const item = el('span', 'sa-legend-item', legend);
       const sw = el('span', 'sa-swatch', item); sw.style.background = s.color;
-      el('strong', null, item, last ? fmt(last.v[s.key] || 0) : '—');
+      el('strong', null, item, now ? fmt(now[s.key] || 0) : '—');
       el('span', 'sa-legend-label', item, s.label);
     }
 
@@ -115,23 +156,22 @@
       const tb = el('tbody', null, t);
       for (const p of points.slice().reverse()) {
         const r = el('tr', null, tb);
-        el('td', null, r, fullTime(p.t));
+        el('td', null, r, pointTime(p));
         for (const s of series.slice().reverse()) el('td', null, r, fmt(p.v[s.key] || 0));
       }
     }
 
     if (points.length < 2) {
       el('div', 'sa-empty', plotWrap, 'Not enough history yet to draw a trend.');
-      return;
+      return link;
     }
 
-    // Cumulative stack per point.
-    const stacks = points.map(p => {
+    const stackOf = p => {
       let acc = 0;
       return series.map(s => { const y0 = acc; acc += p.v[s.key] || 0; return [y0, acc]; });
-    });
-    const t0 = points[0].t.getTime(), t1 = last.t.getTime();
-    const yMaxRaw = Math.max(...stacks.map(st => st[st.length - 1][1]));
+    };
+    const [t0, t1] = opts.domain || [points[0].t.getTime(), last.t.getTime()];
+    const yMaxRaw = Math.max(...points.map(p => series.reduce((a, s) => a + (p.v[s.key] || 0), 0)));
     const yStep = niceStep(yMaxRaw, 3);
     const yMax = Math.ceil(yMaxRaw / yStep) * yStep;
 
@@ -141,7 +181,7 @@
       if (!W) return;
       if (svgEl) svgEl.remove();
       svgEl = svg('svg', { width: W, height: H, role: 'img',
-        'aria-label': title + ': ' + series.map(s => s.label + ' ' + fmt(last.v[s.key] || 0)).join(', ') });
+        'aria-label': title + ': ' + series.map(s => s.label + ' ' + fmt(now[s.key] || 0)).join(', ') });
       plotWrap.insertBefore(svgEl, tip);
       const iw = W - M.left - M.right, ih = H - M.top - M.bottom;
       const x = t => M.left + ((t - t0) / (t1 - t0)) * iw;
@@ -158,46 +198,77 @@
         svg('text', { x: x(t), y: H - 5, 'text-anchor': 'middle' }, g).textContent = tickLabel(t, step);
       }
 
-      // Bands, bottom first; then a 2px surface line on each band's top edge as the gap.
-      const xs = points.map(p => x(p.t.getTime()));
-      series.forEach((s, i) => {
+      // At most one sample per pixel column (the latest in it); first and last kept.
+      const dp = [];
+      let col = -1;
+      points.forEach((p, j) => {
+        const c = Math.floor(x(p.t.getTime()));
+        if (c === col) dp[dp.length - 1] = p;
+        else { dp.push(p); col = c; }
+      });
+      if (dp[0] !== points[0]) dp.unshift(points[0]);
+      const stacks = dp.map(stackOf);
+
+      // Bands, bottom first; then a 2px surface line on each band's top edge, where wanted.
+      // Clipped to the plot, so points just outside the domain carry the bands to its edges.
+      const clipId = 'sa-clip-' + (++clipSeq);
+      svg('rect', { x: M.left, y: 0, width: iw, height: M.top + ih },
+        svg('clipPath', { id: clipId }, svg('defs', {}, svgEl)));
+      const bands = svg('g', { 'clip-path': `url(#${clipId})` }, svgEl);
+      const xs = dp.map(p => x(p.t.getTime()));
+      // Each band is painted from its top edge down to the baseline, top band
+      // first, so each lower band covers the one above. Abutting shapes would
+      // leave an anti-aliased seam of background between them.
+      const base = `${xs[xs.length - 1]},${y(0)} ${xs[0]},${y(0)}`;
+      series.slice().reverse().forEach(s => {
+        const i = series.indexOf(s);
         const top = xs.map((xx, j) => `${xx},${y(stacks[j][i][1])}`);
-        const bot = xs.map((xx, j) => `${xx},${y(stacks[j][i][0])}`).reverse();
-        svg('polygon', { points: top.concat(bot).join(' '), fill: s.color }, svgEl);
+        svg('polygon', { points: top.join(' ') + ' ' + base, fill: s.color }, bands);
       });
       series.slice(0, -1).forEach((s, i) => {
+        if (s.divider === false) return;
         svg('polyline', { points: xs.map((xx, j) => `${xx},${y(stacks[j][i][1])}`).join(' '),
-          fill: 'none', stroke: SURFACE, 'stroke-width': 2, 'stroke-linejoin': 'round' }, svgEl);
+          fill: 'none', stroke: SURFACE, 'stroke-width': 2, 'stroke-linejoin': 'round' }, bands);
       });
 
-      // Labels inside each band at the right end, only where they fit.
-      const lastSt = stacks[stacks.length - 1];
+      // Only points inside the plot answer hover and carry the end labels.
+      const inside = xs.map((xx, j) => j).filter(j => xs[j] >= M.left - 0.5 && xs[j] <= M.left + iw + 0.5);
+      if (!inside.length) return;  // nothing to hover: link keeps its last (or no-op) hooks
+
+      // Labels inside each band at its right end, only where they fit. The bands
+      // stop at the last point unless one lies past the edge, and a label's ink
+      // is chosen for its band, so it must not run onto the background.
+      const li = inside[inside.length - 1];
+      const lastSt = stacks[li];
+      const bandRight = li < xs.length - 1 ? M.left + iw : xs[li];
       series.forEach((s, i) => {
         const [a, b] = lastSt[i];
         const hpx = y(a) - y(b);
         if (hpx < 15) return;
-        const lab = svg('text', { x: M.left + iw - 6, y: (y(a) + y(b)) / 2 + 4, 'text-anchor': 'end',
+        const lab = svg('text', { x: bandRight - 6, y: (y(a) + y(b)) / 2 + 4, 'text-anchor': 'end',
           class: 'sa-band-label', fill: inkFor(s.color) }, svgEl);
         lab.textContent = s.label;
+        if (lab.getComputedTextLength() > bandRight - M.left - 12) lab.remove();
       });
 
-      // Crosshair.
+      // Crosshair, brush, and the hit area that drives both.
       const cross = svg('line', { y1: M.top, y2: M.top + ih, class: 'sa-cross', visibility: 'hidden' }, svgEl);
-      const hit = svg('rect', { x: M.left, y: M.top, width: iw, height: ih, fill: 'transparent' }, svgEl);
+      const brush = svg('rect', { y: M.top, height: ih, class: 'sa-brush', visibility: 'hidden' }, svgEl);
+      const hit = svg('rect', { x: M.left, y: M.top, width: iw, height: ih, fill: 'transparent', class: 'sa-hit' }, svgEl);
       const nearest = px => {
-        let bi = 0, bd = Infinity;
-        xs.forEach((xx, j) => { const d = Math.abs(xx - px); if (d < bd) { bd = d; bi = j; } });
+        let bi = inside[0], bd = Infinity;
+        for (const j of inside) { const d = Math.abs(xs[j] - px); if (d < bd) { bd = d; bi = j; } }
         return bi;
       };
       const show = j => {
         cross.setAttribute('x1', xs[j]); cross.setAttribute('x2', xs[j]);
         cross.setAttribute('visibility', 'visible');
         tip.textContent = '';
-        el('div', 'sa-tip-time', tip, fullTime(points[j].t));
+        el('div', 'sa-tip-time', tip, pointTime(dp[j]));
         for (const s of series.slice().reverse()) {
           const row = el('div', 'sa-tip-row', tip);
           const key = el('span', 'sa-tip-key', row); key.style.background = s.color;
-          el('strong', null, row, fmt(points[j].v[s.key] || 0));
+          el('strong', null, row, fmt(dp[j].v[s.key] || 0));
           el('span', 'sa-tip-label', row, s.label);
         }
         tip.hidden = false;
@@ -206,11 +277,54 @@
         tip.style.top = M.top + 'px';
       };
       const hide = () => { cross.setAttribute('visibility', 'hidden'); tip.hidden = true; };
-      hit.addEventListener('pointermove', e => show(nearest(e.clientX - svgEl.getBoundingClientRect().left)));
-      hit.addEventListener('pointerleave', hide);
+      const px = e => Math.max(M.left, Math.min(M.left + iw, e.clientX - svgEl.getBoundingClientRect().left));
+      const tAt = xx => t0 + ((xx - M.left) / iw) * (t1 - t0);
+      const clampX = t => Math.max(M.left, Math.min(M.left + iw, x(t)));
+      const setBrush = (a, b) => {
+        brush.setAttribute('x', Math.min(a, b));
+        brush.setAttribute('width', Math.abs(b - a));
+        brush.setAttribute('visibility', 'visible');
+      };
+      const endBrush = () => brush.setAttribute('visibility', 'hidden');
+      Object.assign(link, {
+        hoverAt: t => show(nearest(x(t))),
+        hoverEnd: hide,
+        brushAt: (a, b) => { hide(); setBrush(clampX(a), clampX(b)); },
+        brushEnd: endBrush,
+      });
+
+      let dragFrom = null;
+      hit.addEventListener('pointerdown', e => {
+        if (!opts.onBrush || e.button !== 0) return;
+        dragFrom = px(e);
+        hit.setPointerCapture(e.pointerId);
+      });
+      hit.addEventListener('pointermove', e => {
+        const at = px(e);
+        if (dragFrom === null) {
+          const j = nearest(at);
+          show(j);
+          return emit('onHover', dp[j].t.getTime());
+        }
+        hide();
+        setBrush(dragFrom, at);
+        emit('onBrushMove', tAt(Math.min(dragFrom, at)), tAt(Math.max(dragFrom, at)));
+      });
+      hit.addEventListener('pointerup', e => {
+        if (dragFrom === null) return;
+        const a = dragFrom, b = px(e);
+        dragFrom = null;
+        endBrush();
+        emit('onBrushMove', null);
+        if (Math.abs(b - a) >= 8) opts.onBrush(tAt(Math.min(a, b)), tAt(Math.max(a, b)));
+      });
+      hit.addEventListener('pointercancel', () => { dragFrom = null; endBrush(); emit('onBrushMove', null); });
+      hit.addEventListener('pointerleave', () => { if (dragFrom === null) { hide(); emit('onHover', null); } });
+      hit.addEventListener('dblclick', () => emit('onReset'));
     }
 
     draw();
     new ResizeObserver(() => { if (plotWrap.clientWidth !== W) draw(); }).observe(plotWrap);
+    return link;
   };
 })();

@@ -1,106 +1,64 @@
-# ATor — AA Torrent Swarm Triage (live-data fork)
+# Anna's Archive Torrent Swarm Browser
 
-> **This is a fork of [Project-ELYX/ATor](https://github.com/Project-ELYX/ATor).** The dashboard, scraper and indexer are theirs. This fork adds one thing: the swarm data refreshes about every **15 minutes** instead of every 6 hours. A seedbox scrapes the tracker and publishes the result to Cloudflare R2, and the dashboard reads it from there. If that source is unavailable, the dashboard falls back to upstream's 6-hourly data. See [Live data](#live-data-what-this-fork-adds) below.
+**Browse it:** [https://matrixmanatyrservice.github.io/ATor/](https://matrixmanatyrservice.github.io/ATor/)
 
-**Live dashboard (this fork):** [https://matrixmanatyrservice.github.io/ATor/](https://matrixmanatyrservice.github.io/ATor/)
-**Original dashboard:** [https://Project-ELYX.github.io/ATor/](https://Project-ELYX.github.io/ATor/)
+A browser for the history of the torrent swarm that holds Anna's Archive.
 
-Anna's Archive was taken down on December 16, 2026 by enforcement action. This tool tracks the health of the torrent swarm that holds the archive's data — 25,386 torrents spanning 167 million files.
+This is a fork of [Project-ELYX/ATor](https://github.com/Project-ELYX/ATor).
+Their [dashboard](https://Project-ELYX.github.io/ATor/) has much more to offer.
 
-## The bigger problem
+This one only focuses on visualizing the health of the swarm over time (or during particular time intervals).
+It's very Grafana-inspired.
 
-Anna's Archive was the primary seeder for most of its torrents. When their servers went dark, thousands of torrents lost their biggest (sometimes only) seeder. Without coordination, volunteers seed randomly and the most endangered torrents die.
+## Where the data comes from
+
+```
+seedbox, every 15 min:  scrape_swarm.py → generate_json.py   (upstream's, unchanged)
+                        → helper/live.py: history store → upload to R2
+browser:                https://peerwise.observer/  →  fallback: upstream's 6-hourly data branch
+```
+
+- A seedbox runs upstream's scraper against the tracker every 15 minutes
+  (it takes about 2 minutes for all ~25,000 torrents) and ranks the result with
+  upstream's `generate_json.py`.
+
+- Each scrape is added to a history store (`helper/store.py`, a DuckDB file on
+  the seedbox) that keeps, per torrent and per status, **hourly data for the
+  last 7 days, 6-hourly for the last 90, and daily for everything**. It's
+  published as Parquet files.
+
+- The page queries the Parquet files in the browser with DuckDB-WASM, reading
+  only the byte ranges it needs: each range and zoom is a query against the
+  finest tier that covers it.
+
+- Visitors only ever read static files from the bucket; they never contact the
+  seedbox.
 
 ## What's in this repo
 
 ```
-ATor/
-├── scrape_swarm.py          # UDP tracker scraper (zero dependencies)            [upstream]
-├── generate_json.py         # converts scrape CSV → dashboard JSON               [upstream]
-├── .github/workflows/       # upstream's 6-hourly auto-scrape via GitHub Actions [upstream]
-├── docs/                    # the dashboard, search and trends pages (GitHub Pages)
-│   └── js/shared.js         # data sources: live R2 bucket first, then upstream's data branch
-├── indexer/                 # book search index builder                         [upstream]
-│   ├── build_index.py
-│   └── magnets_priorityorder.txt
-├── helper/live.py           # seedbox publisher: scrape → rank → upload to R2   [fork]
-└── ops/                     # deploy to the seedbox + its systemd unit          [fork]
+docs/                 the browser page (GitHub Pages)
+  js/shared.js          data sources (LIVE_DATA_BASE) and the "Data as of" badge
+  js/dashboard.js       tables, tabs, filters, URL state, auto-refresh
+  js/stackchart.js      the stacked-area charts (plain SVG)
+  js/db.js              DuckDB-WASM, loaded on first use
+helper/live.py        the seedbox publisher
+helper/store.py       the history store and its Parquet export
+ops/                  deploy to the seedbox, and its systemd unit
+dev/fakedata.py       a year of fabricated data for working on the page
+flake.nix             `nix run .#fakedata`
+
+scrape_swarm.py, generate_json.py, torrentlist_combined.json   upstream's, used as is
+indexer/, .github/workflows/                                    upstream's, not used here
 ```
 
-### Dashboard — the web view
+## Running the publisher
 
-Browse all torrents filtered by danger level, source library, and size. Copy magnet links with one click. Bulk Seed Generator picks the most endangered torrents that fit your available disk space. No install required — just open the page.
+You need a Linux machine with systemd and an S3-compatible bucket with a public
+URL and a CORS policy that allows your Pages origin (R2 here).
 
-### Auto-scrape — GitHub Actions (upstream) and the seedbox (this fork)
-
-Upstream's GitHub Action scrapes every 6 hours and pushes the result to the `data` branch of [Project-ELYX/ATor](https://github.com/Project-ELYX/ATor/tree/data). In this fork, a seedbox also scrapes every 15 minutes (see below). The dashboard uses the seedbox data when it can and upstream's `data` branch otherwise. A badge at the top right of every page shows when the data you're looking at was scraped and which source it came from.
-
-### Book Search Index — find any book in the torrents
-
-**Status: actively building.** We're indexing all of Anna's metadata catalogs into a searchable SQLite database so you can look up a specific book by title, author, or ISBN and find out exactly which torrent it's in.
-
-The indexer streams Anna's `.jsonl.seekable.zst` metadata files, extracts title/author/ISBN/source/MD5 from each record, cross-references against byte offsets to map records to their torrents, and builds a SQLite FTS5 full-text search index.
-
-#### Building the index yourself
-
-**What you need:**
-- The metadata torrents (~577 GB compressed). Magnet links are in `indexer/magnets_priorityorder.txt`, sorted by priority.
-- Python 3.10+ and the `zstandard` library
-- ~5-10 GB of free space for the output database
-- A few hours of processing time (CPU-bound on zstd decompression)
-
-```bash
-pip install zstandard
-cd indexer
-python build_index.py /path/to/metadata/files anna_index.db
-```
-
-The indexer resumes on crash — it tracks which files have been processed, so you can restart it at any time without losing progress. Corrupt frames in the compressed data are caught and skipped (the metadata torrents are large and some have minor corruption).
-
-Once built, search with:
-```sql
-sqlite3 anna_index.db "SELECT * FROM records_fts WHERE records_fts MATCH 'neuroscience consciousness';"
-```
-
-**Note:** We are actively building a hosted version of this index so you won't need to download the metadata yourself. It will not be the raw torrent, it will be what enables searching book locations inside torrents. Stay tuned.
-
-## Current triage (Dec 16, 2026)
-
-| Status | Torrents | Data |
-|--------|----------|------|
-| Dead (0 seeders) | 6,390 | 321 TB |
-| Critical (1-2 seeders) | 7,194 | 218 TB |
-| Endangered (3-5 seeders) | 9,196 | — |
-| Healthy (>5 seeders) | 2,606 | — |
-
-**86% of the swarm is at 5 seeders or fewer.**
-
-## How to help seed
-
-1. Open the [dashboard](https://matrixmanatyrservice.github.io/ATor/)
-2. Filter by "Dead" or "Critical"
-3. Find a torrent that fits your available disk space
-4. Click "copy" to grab the magnet link
-5. Paste into your torrent client (qBittorrent, Transmission, Deluge, etc.)
-6. Keep seeding
-
-## Live data (what this fork adds)
-
-```
-seedbox, every 15 min:  scrape_swarm.py → generate_json.py → upload to R2
-                          (swarm_triage.json, history.jsonl, both gzipped)
-dashboard:              R2 public URL  →  fallback: upstream data branch (6-hourly)
-```
-
-- `helper/live.py` runs upstream's own `scrape_swarm.py` and `generate_json.py` unchanged, so the ranking is identical to upstream's. It doesn't publish a scrape that covered fewer than 90% of torrents, so a bad run never replaces good data.
-- Visitors read a static file from R2. They never contact the seedbox, so traffic doesn't cause extra scrapes or reveal the box's address.
-- The trends page reads `history.jsonl` from the same bucket. It was seeded with upstream's history, so the charts continue from where upstream's left off.
-
-### Running it yourself
-
-You need a Linux machine with systemd and an R2 bucket (or any S3-compatible bucket with a public URL and a CORS policy allowing your Pages origin).
-
-1. Put the credentials on that machine at `~/.config/ator/r2.env` (`chmod 600`):
+1. Put the bucket's credentials on that machine at `~/.config/ator/r2.env`
+   (`chmod 600`):
    ```
    R2_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
    R2_BUCKET=<bucket>
@@ -108,40 +66,40 @@ You need a Linux machine with systemd and an R2 bucket (or any S3-compatible buc
    AWS_SECRET_ACCESS_KEY=...
    # optional: ATOR_INTERVAL_MIN=15
    ```
-2. Deploy from your clone. This pushes HEAD to your fork, then has the machine check out that commit and (re)start the `ator-live` systemd user service. It installs `uv` there on the first run.
+2. Deploy from your clone. This pushes HEAD to your fork, then has the machine
+   check out exactly that commit and (re)start the `ator-live` systemd user
+   service, installing `uv` there on the first run:
    ```bash
    ATOR_SEEDBOX=ssh://user@host:port python3 ops/deploy.py
    ```
-   Run `sudo loginctl enable-linger <user>` once on the machine so the service keeps running after you log out.
-3. Set `LIVE_DATA_BASE` in `docs/js/shared.js` to your bucket's public URL.
+   Run `sudo loginctl enable-linger <user>` once on the machine so the service
+   keeps running after you log out.
 
-Logs are in `~/.local/state/ator/live.log`, and the last cycle's result is in `~/.local/state/ator/status.json`.
+3. Point `LIVE_DATA_BASE` in `docs/js/shared.js` at the bucket's public URL.
 
-### Scraping once by hand
+Logs are in `~/.local/state/ator/live.log`; the last cycle's result is in
+`~/.local/state/ator/status.json`.
+
+## Working on the page
 
 ```bash
-git clone https://github.com/Project-ELYX/ATor.git
-cd ATor
-python3 scrape_swarm.py torrentlist_combined.json
-python3 generate_json.py
+nix run .#fakedata                 # a year of fabricated history at http://127.0.0.1:8770/
+nix run .#fakedata -- --days 30    # a month
 ```
 
-This scrapes live seeder counts from the tracker (~2 minutes for all 25k torrents) and writes `swarm_triage.json`. Serve `docs/` locally with a copy of that file in it, and the dashboard reads it before any remote source.
+This serves `docs/` from your working tree (edits show on reload) with
+invented data built through the same history store the seedbox uses, so the
+page sees the same files it gets from the bucket. Nix flakes only see files git
+knows about, so `git add` new files first.
 
-## Seeding priority formula
+## Issues
 
-From Anna's Archive torrent page (archived Dec 15, 2026):
-
-```
-score = (seeders + 0.1 * leechers) * (torrent_size / avg_size) + random(0, 2)
-```
-
-Sort ascending — lowest score = most urgent. The random jitter spreads volunteers across similarly-scored torrents.
-
-## Suggestions or requests?
-
-For the dashboard, scraper or book index, open an issue on [Project-ELYX/ATor](https://github.com/Project-ELYX/ATor/issues). For the live data in this fork, open an issue [here](https://github.com/MatrixManAtYrService/ATor/issues).
+For this page or its data, open an issue
+[here](https://github.com/MatrixManAtYrService/ATor/issues). For triage, the
+scraper, the seed generator or book search, go to
+[Project-ELYX/ATor](https://github.com/Project-ELYX/ATor/issues).
 
 ## License
 
-Upstream released this tool into the public domain, and this fork's additions are released the same way. Use it however you want. Feel free to take and use the scraper module in your own builds.
+Upstream released ATor into the public domain, and this fork's additions are
+released the same way.

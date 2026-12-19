@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""
+Serve the dashboard (docs/) with fabricated swarm data, for working on the UI
+without waiting for real history to accumulate.
+
+    nix run .#fakedata                  # a year of history on :8770
+    nix run .#fakedata -- --days 30     # a month (the 6M button should hide)
+
+Everything is invented: torrent names, hashes, counts. The data goes through
+helper/store.py, the same history store the seedbox publishes, so the page
+sees exactly the files it gets from R2:
+
+  /torrents.parquet  /hourly.parquet  /daily/<year>.parquet
+  /status_hourly.parquet  /status_daily.parquet
+  /swarm_triage.json  /history.jsonl     (the latest snapshot; aggregates as JSON lines)
+
+Retention is the store's: hourly for the last 7 full days, daily before.
+All other paths are served from the docs folder on disk, with HTTP range
+requests (DuckDB-WASM reads Parquet that way).
+"""
+
+import argparse
+import json
+import sys
+import tempfile
+import time
+from datetime import datetime, timedelta, timezone
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "helper"))
+from store import HOURLY_DAYS, SIXHOURLY_DAYS, Store  # noqa: E402
+
+SOURCES = ["libgen_rs_non_fic", "libgen_rs_fic", "libgen_li_fic", "zlib", "ia", "duxiu",
+           "upload", "aa_magazines", "scihub", "nexusstc", "worldcat", "hathitrust"]
+
+# Deterministic per-key uniforms in [0, 1).
+U = "((hash({}) % 1000000) / 1000000.0)"
+
+
+def u(*keys):
+    return U.format(", ".join(keys))
+
+
+# A torrent's seeder level at progress p (0 = start of history, 1 = now):
+# a starting state, a long-run gain (volunteers arriving) or loss, plus noise.
+LEVEL = f"""greatest(0, round(
+    s0 + gain * p
+    + case when {{cycle}} and s0 + gain * p >= 3 then 1.0 * sin(2 * pi() * (hour(t) + 3 * {u('tid', "'ph'")}) / 24) else 0 end
+    + case when {u('tid', 'epoch(t)')} < 0.25 and s0 + gain * p > 0.5 then ({u('tid', 'epoch(t)', "'n'")} * 3)::INT - 1 else 0 end
+))::INTEGER"""
+
+
+def build(store, days, total):
+    c = store.con
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    start = now - timedelta(days=days)
+    cut = datetime(now.year, now.month, now.day) - timedelta(days=HOURLY_DAYS)
+    six_cut = datetime(now.year, now.month, now.day) - timedelta(days=SIXHOURLY_DAYS)
+    c.execute(f"""create table params as
+        select tid,
+          case when a < 0.42 then 0 when a < 0.72 then 1 + (b * 2)::INT
+               when a < 0.96 then 3 + (b * 3)::INT else 6 + (b * 40)::INT end as s0,
+          case when d < 0.12 then -(d * 40) else pow(g, 3) * 12 end as gain
+        from (select range + 1 as tid from range({total})),
+        lateral (select {u('tid', "'a'")} a, {u('tid', "'b'")} b, {u('tid', "'g'")} g, {u('tid', "'d'")} d)""")
+    c.execute(f"""insert into torrents
+        select tid, substr(sha256('fake-' || tid), 1, 40),
+          'fake_' || list_element(?, (hash(tid, 'src') % {len(SOURCES)})::INT + 1) || '_' || lpad(tid::VARCHAR, 5, '0') || '.torrent',
+          list_element(?, (hash(tid, 'src2') % {len(SOURCES)})::INT + 1), 'fake',
+          round(least(1200, exp(3.3 + 1.3 * sqrt(-2 * ln(greatest(1e-9, {u('tid', "'z1'")}))) * cos(2 * pi() * {u('tid', "'z2'")}))), 2),
+          {u('tid', "'m'")} < 0.02
+        from params""", [SOURCES, SOURCES])
+    span = (now - start).total_seconds()
+    # Daily rows before the hourly window: the level at noon, with a little spread.
+    c.execute(f"""insert into daily
+        select day, tid, greatest(0, lvl - (case when {u('tid', 'day', "'mn'")} < 0.4 then 1 else 0 end)),
+               lvl, lvl + (case when lvl >= 3 then 1 else 0 end),
+               ({u('tid', 'day', "'l'")} * 12)::INT, (gain * 30 * p)::INT + 1
+        from (select day, tid, s0, gain, p, {LEVEL.format(cycle='false')} as lvl from (
+            select d.day, prm.*, d.day + interval 12 hour as t,
+                   least(1, greatest(0, epoch(d.day + interval 12 hour) - epoch(?::TIMESTAMP)) / {span}) as p
+            from (select unnest(range(?::DATE::TIMESTAMP, ?::DATE::TIMESTAMP, interval 1 day))::DATE as day) d, params prm))""",
+              [start, start.date(), cut.date()])
+    # 6-hourly rows between the 90-day and 7-day cutoffs, each at its bucket's middle.
+    six_from = max(six_cut, start.replace(hour=start.hour // 6 * 6, minute=0, second=0, microsecond=0))
+    c.execute(f"""insert into sixhourly
+        select b, tid, greatest(0, lvl - (case when {u('tid', 'epoch(b)', "'mn'")} < 0.4 then 1 else 0 end)),
+               lvl, lvl + (case when lvl >= 3 then 1 else 0 end),
+               ({u('tid', 'epoch(b)', "'l'")} * 12)::INT, (gain * 30 * p)::INT + 1
+        from (select b, tid, s0, gain, p, {LEVEL.format(cycle='true')} as lvl from (
+            select s.b, s.b + interval 3 hour as t, prm.*,
+                   least(1, greatest(0, epoch(s.b + interval 3 hour) - epoch(?::TIMESTAMP)) / {span}) as p
+            from (select unnest(range(?::TIMESTAMP, ?::TIMESTAMP, interval 6 hour)) as b) s, params prm))""",
+              [start, six_from, cut])
+
+    # Hourly rows inside the window.
+    c.execute(f"""insert into hourly
+        select t, tid, lvl, ({u('tid', 'epoch(t)', "'l'")} * 12)::INT, (gain * 30 * p)::INT + 1
+        from (select t, tid, s0, gain, p, {LEVEL.format(cycle='true')} as lvl from (
+            select h.t, prm.*, least(1, greatest(0, epoch(h.t) - epoch(?::TIMESTAMP)) / {span}) as p
+            from (select unnest(range(?::TIMESTAMP, ?::TIMESTAMP, interval 1 hour)) as t) h, params prm))""",
+              [start, max(cut, start.replace(minute=0, second=0, microsecond=0)), now])
+
+    # Aggregates, by the same thresholds generate_json uses.
+    def status_select(time_col, seeders, table, extra=""):
+        return f"""select {time_col},
+              count(*), count({seeders}),
+              count(*) filter ({seeders} = 0), count(*) filter ({seeders} between 1 and 2),
+              count(*) filter ({seeders} between 3 and 5), count(*) filter ({seeders} > 5),
+              round(sum(size_gb) filter ({seeders} = 0) / 1024, 1),
+              round(sum(size_gb) filter ({seeders} between 1 and 2) / 1024, 1),
+              round(sum(size_gb) filter ({seeders} between 3 and 5) / 1024, 1),
+              round(sum(size_gb) filter ({seeders} > 5) / 1024, 1),
+              round(sum(size_gb) / 1024, 1){extra}
+            from {table} join torrents using (tid) group by 1"""
+    c.execute("insert into status_hourly " + status_select("ts", "seeders", "hourly"))
+    c.execute("insert into status_sixhourly " + status_select("ts", "round(seeders_avg)", "sixhourly", ", 6"))
+    c.execute("insert into status_daily " + status_select("day", "round(seeders_avg)", "daily", ", 24"))
+    store.compact(now)
+
+
+def snapshot(store):
+    """The latest hour as a swarm_triage.json, as generate_json would write it."""
+    c = store.con
+    (last,) = c.execute("select max(ts) from hourly").fetchall()[0]
+    rows = c.execute("""
+        select t.btih, t.name, t.grp, t.source, t.size_gb, t.is_metadata,
+               coalesce(p.seeders, h.seeders), coalesce(p.leechers, h.leechers),
+               h.seeders, h.leechers, h.completed, coalesce(p.seeders, h.seeders)
+        from hourly h join torrents t using (tid)
+        left join hourly p on p.tid = h.tid and p.ts = h.ts - interval 1 hour
+        where h.ts = ?""", [last]).fetchall()
+    out = []
+    for (btih, name, grp, source, size, meta, os_, ol, s, l, comp, prev) in rows:
+        danger = "dead" if s == 0 else "critical" if s <= 2 else "endangered" if s <= 5 else "healthy"
+        out.append({"btih": btih, "name": name, "group": grp, "source": source, "data_size_gb": size,
+                    "is_metadata": meta, "old_seeders": os_, "old_leechers": ol, "live_seeders": s,
+                    "live_leechers": l, "live_completed": comp, "danger": danger, "anna_score": -1,
+                    "magnet": f"magnet:?xt=urn:btih:{btih}&dn={name}", "aa_seeding": False,
+                    "prev_seeders": prev})
+    avg = sum(r["data_size_gb"] for r in out) / max(1, len(out))
+    for r in out:
+        if r["live_seeders"] > 0:
+            r["anna_score"] = round((r["live_seeders"] + 0.1 * r["live_leechers"]) * r["data_size_gb"] / avg, 3)
+    cols = [d[0] for d in c.execute("select * from status_hourly limit 0").description]
+    stats = dict(zip(cols, c.execute("select * from status_hourly where ts = ?", [last]).fetchall()[0]))
+    stats.pop("ts")
+    stats["scrape_time"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return {"rows": out, "stats": stats}
+
+
+def history_lines(store):
+    """status_daily before the hourly window, then status_hourly, as history.jsonl."""
+    c = store.con
+    out = []
+    for table, tcol in (("status_daily", "day"), ("status_hourly", "ts")):
+        cur = c.execute(f"select * from {table} " + (
+            "where day < (select min(ts)::DATE from status_hourly) " if table == "status_daily" else "") +
+            f"order by {tcol}")
+        cols = [d[0] for d in cur.description]
+        for row in cur.fetchall():
+            d = dict(zip(cols, row))
+            t = d.pop(tcol)
+            d.pop("samples", None)
+            t = datetime(t.year, t.month, t.day, 12) if table == "status_daily" else t
+            d["scrape_time"] = t.strftime("%Y-%m-%dT%H:%M:%SZ")
+            out.append(json.dumps(d))
+    return ("\n".join(out) + "\n").encode()
+
+
+class Handler(SimpleHTTPRequestHandler):
+    generated = {}   # path -> bytes
+    files = {}       # path -> Path (exported parquet)
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")  # always see current edits
+        self.send_header("Accept-Ranges", "bytes")
+        super().end_headers()
+
+    def _body(self):
+        path = self.path.split("?")[0]
+        if path in self.generated:
+            return self.generated[path], "application/json"
+        if path in self.files:
+            return self.files[path].read_bytes(), "application/vnd.apache.parquet"
+        return None, None
+
+    def _send(self, head_only):
+        body, ctype = self._body()
+        if body is None:
+            return False
+        size, start, end = len(body), 0, len(body) - 1
+        rng = self.headers.get("Range", "")
+        if rng.startswith("bytes="):
+            a, _, b = rng[6:].split(",")[0].partition("-")
+            if a:
+                start, end = int(a), min(int(b), size - 1) if b else size - 1
+            else:
+                start = max(0, size - int(b))
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        else:
+            self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(end - start + 1))
+        self.end_headers()
+        if not head_only:
+            self.wfile.write(body[start:end + 1])
+        return True
+
+    def do_GET(self):
+        if not self._send(False):
+            super().do_GET()
+
+    def do_HEAD(self):
+        if not self._send(True):
+            super().do_HEAD()
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--docs", default="docs", help="folder to serve (default: ./docs)")
+    ap.add_argument("--port", type=int, default=8770)
+    ap.add_argument("--days", type=float, default=365)
+    ap.add_argument("--torrents", type=int, default=25386)
+    a = ap.parse_args()
+
+    docs = Path(a.docs).resolve()
+    if not (docs / "index.html").exists():
+        raise SystemExit(f"no index.html in {docs}; run from the repo root or pass --docs")
+
+    t0 = time.time()
+    store = Store()
+    build(store, a.days, a.torrents)
+    out = Path(tempfile.mkdtemp(prefix="ator-fake-"))
+    written = store.export(out, all_years=True)
+    snap = snapshot(store)
+    Handler.generated = {"/swarm_triage.json": json.dumps(snap).encode(), "/history.jsonl": history_lines(store)}
+    Handler.files = {"/" + rel: out / rel for rel in written}
+    s = snap["stats"]
+    sizes = ", ".join(f"{rel} {(out / rel).stat().st_size / 1e6:.1f} MB" for rel in written)
+    print(f"fake data for {a.days:g} days built in {time.time() - t0:.0f}s: {sizes}")
+    print(f"now: {s['dead']} dead / {s['critical']} critical / {s['endangered']} endangered / {s['healthy']} healthy")
+    print(f"serving {docs} at http://127.0.0.1:{a.port}/  (Ctrl-C to stop)", flush=True)
+    ThreadingHTTPServer(("127.0.0.1", a.port), partial(Handler, directory=str(docs))).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

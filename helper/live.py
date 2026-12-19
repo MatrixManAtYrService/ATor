@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["boto3>=1.35"]
+# dependencies = ["boto3>=1.35", "duckdb==1.5.2"]
 # ///
 """
 Live swarm publisher: scrape on a timer, rank, and upload to an R2 bucket.
@@ -10,6 +10,9 @@ Each cycle runs the same two upstream scripts the GitHub Action runs
 Then it uploads to the bucket:
   swarm_triage.json   gzip-encoded; the dashboard reads it
   history.jsonl       one stats line per cycle; the trends page reads it
+  *.parquet           the history store (helper/store.py): hourly for a week,
+                      daily before that, per torrent and per status; the
+                      dashboard's charts query these with DuckDB-WASM
 
 Config is read from the environment (on the seedbox: ~/.config/ator/r2.env):
   R2_ENDPOINT            https://<account id>.r2.cloudflarestorage.com
@@ -32,10 +35,15 @@ from pathlib import Path
 import boto3
 from botocore.config import Config
 
+from store import Store, md5
+
 REPO = Path(__file__).resolve().parent.parent
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "ator"
 HISTORY = STATE / "history.jsonl"
 STATUS = STATE / "status.json"
+DB = STATE / "history.duckdb"
+EXPORT = STATE / "parquet"
+UPLOADED = STATE / "uploaded.json"  # md5 of each parquet file as last uploaded
 # Seed for trends on first run, so the chart doesn't start empty.
 UPSTREAM_HISTORY = "https://raw.githubusercontent.com/Project-ELYX/ATor/data/history.jsonl"
 
@@ -104,10 +112,41 @@ def cycle(s3, bucket):
         CacheControl="public, max-age=60",
     )
 
+    publish_parquet(s3, bucket)
+
     took = time.time() - started
     log(f"published {stats['scrape_time']}: {stats['dead']} dead, {stats['critical']} critical, "
         f"{stats['scraped']}/{stats['total']} scraped, {took:.0f}s")
     return stats, took
+
+
+def publish_parquet(s3, bucket):
+    store = Store(DB)
+    try:
+        if store.is_empty():
+            log(f"history store: seeded {store.seed_status_from_history(HISTORY)} status points from history.jsonl")
+        store.ingest_snapshot(REPO / "swarm_triage.json")
+        store.compact()
+        written = store.export(EXPORT)
+    finally:
+        store.con.close()
+    sent = json.loads(UPLOADED.read_text()) if UPLOADED.exists() else {}
+    changed = 0
+    for rel in written:
+        digest = md5(EXPORT / rel)
+        if sent.get(rel) == digest:
+            continue
+        s3.upload_file(str(EXPORT / rel), bucket, rel, ExtraArgs={
+            "ContentType": "application/vnd.apache.parquet", "CacheControl": "public, max-age=60"})
+        sent[rel] = digest
+        changed += 1
+    removed = [rel for rel in sent if not (EXPORT / rel).exists()]  # aged out of retention
+    for rel in removed:
+        s3.delete_object(Bucket=bucket, Key=rel)
+        del sent[rel]
+    UPLOADED.write_text(json.dumps(sent))
+    log(f"parquet: {changed} of {len(written)} files changed and uploaded"
+        + (f", {len(removed)} removed" if removed else ""))
 
 
 def write_status(**kw):

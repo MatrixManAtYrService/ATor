@@ -12,6 +12,12 @@ function timeAgo(isoStr) {
   return days + ' days';
 }
 
+// Status names as shown. The data says 'dead' (upstream's scraper and the
+// history files use it, and so do links); readers see 'incomplete': nobody is
+// seeding the whole torrent, though peers may still hold parts of it.
+const STATUS_LABEL = { dead: 'incomplete' };
+const statusLabel = d => STATUS_LABEL[d] || d;
+
 function esc(s) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
@@ -24,9 +30,12 @@ function dl(name, content, type) {
   a.click();
 }
 
+// The site's root folder (this script lives in <root>/js/), for pages at any depth.
+const SITE_ROOT = new URL('..', document.currentScript.src).href;
+
 // Live data: the seedbox scrapes every ~15 min and uploads here (helper/live.py).
 // Empty string disables it. The data branch is the fallback (6-hourly, GitHub Actions).
-const LIVE_DATA_BASE = 'https://pub-ac23406036ad4be5983c63a585b470e9.r2.dev/';
+const LIVE_DATA_BASE = 'https://peerwise.observer/';
 const SNAPSHOT_DATA_BASE = 'https://raw.githubusercontent.com/Project-ELYX/ATor/data/';
 
 // Tried in order; the first that answers wins.
@@ -36,6 +45,7 @@ const DATA_SOURCES = [
   { url: SNAPSHOT_DATA_BASE + 'swarm_triage.json', label: '6-hourly snapshot' },
 ];
 const HISTORY_SOURCES = [
+  { url: 'history.jsonl', label: 'local file' },
   ...(LIVE_DATA_BASE ? [{ url: LIVE_DATA_BASE + 'history.jsonl', label: 'live' }] : []),
   { url: SNAPSHOT_DATA_BASE + 'history.jsonl', label: '6-hourly snapshot' },
 ];
@@ -87,15 +97,11 @@ function showAsOf(isoStr, sourceLabel) {
   asOfTimer = setInterval(paint, 60000);
 }
 
-function injectNav(activePage) {
-  const depth = { dashboard: './', search: '../', trends: '../' }[activePage] || './';
-  const nav = document.createElement('nav');
-  nav.className = 'site-nav';
-  nav.innerHTML =
-    '<span class="nav-brand"><span style="color:var(--red)">&#9760;</span> ATor</span>' +
-    '<a href="' + depth + '"' + (activePage === 'dashboard' ? ' class="active"' : '') + '><span class="icon icon-gauge"></span> Dashboard</a>' +
-    '<a href="' + depth + 'search/"' + (activePage === 'search' ? ' class="active"' : '') + '><span class="icon icon-book-search"></span> Book Search</a>' +
-    '<a href="' + depth + 'trends/"' + (activePage === 'trends' ? ' class="active"' : '') + '><span class="icon icon-trending-up"></span> Trends</a>' +
-    '<span id="as-of" class="as-of" hidden></span>';
-  document.body.prepend(nav);
+// The "Data as of" badge, floating in the top-right corner (filled by showAsOf).
+function injectAsOf() {
+  const badge = document.createElement('span');
+  badge.id = 'as-of';
+  badge.className = 'as-of';
+  badge.hidden = true;
+  document.body.prepend(badge);
 }
