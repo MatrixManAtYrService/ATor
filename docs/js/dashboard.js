@@ -358,8 +358,8 @@ const STEP_SERIES = (() => {
   const band = (key, short, label, color, info) => ({ key, short, label, color, info, divider: false });
   const n = k => k + (k === 1 ? ' seeder' : ' seeders');
   return [
-    { ...STATUS_SERIES[0], short: 'long term' },
-    { ...STATUS_SERIES[1], short: 'transient' },
+    { ...STATUS_SERIES[0], short: '' },
+    { ...STATUS_SERIES[1], short: '' },
     band('s1', '1', n(1), lerp(orange, yellow, 0), 'Critical: exactly 1 seeder'),
     band('s2', '2', n(2), lerp(orange, yellow, 0.5), 'Critical: exactly 2 seeders'),
     band('s3', '3', n(3), lerp(orange, yellow, 1), 'Endangered: exactly 3 seeders'),
@@ -370,10 +370,11 @@ const STEP_SERIES = (() => {
   ];
 })();
 const STEP_GROUPS = [
-  { label: 'Healthy', keys: ['h9', 's6_8'] },
-  { label: 'Endangered', keys: ['s5', 's4', 's3'] },
-  { label: 'Critical', keys: ['s2', 's1'] },
-  { label: 'Incomplete', keys: ['lapsed', 'dead'] },
+  { label: 'healthy', badge: 'healthy', keys: ['h9', 's6_8'] },
+  { label: 'endangered', badge: 'endangered', keys: ['s5', 's4', 's3'] },
+  { label: 'critical', badge: 'critical', keys: ['s2', 's1'] },
+  { label: 'incomplete (transient)', badge: 'lapsed', keys: ['lapsed'] },
+  { label: 'incomplete (long term)', badge: 'dead', keys: ['dead'] },
 ];
 
 // Until the charts are drawn, their placeholders say what they're waiting on.
