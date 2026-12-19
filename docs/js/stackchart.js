@@ -14,6 +14,8 @@
  *   legendRows: true,           // one legend item per row
  *   dividerWidth: px,           // the lines between bands (default 2)
  *   tipSkipZero: true,          // leave bands at 0 out of the hover tooltip
+ *   selected: key,              // this band at full color, the others faded
+ *   onPick: key | null => void, // a click (not a drag) on a band; null above the stack
  *                               // drops the line between this band and the one above
  *   points: [{ t: Date, v: { key: number }, span? }],   // any spacing; x is real time;
  *                               // span (ms): the point summarizes a bucket that long, centred on t
@@ -120,6 +122,13 @@
       b.toLocaleTimeString(undefined, { hour: 'numeric' }) + ' (average)';
   }
   let clipSeq = 0;
+  // '#rrggbb' a toward b by f (0..1).
+  function mix(a, b, f) {
+    const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+    if (!/^#[0-9a-f]{6}$/i.test(a) || !/^#[0-9a-f]{6}$/i.test(b)) return a;
+    const x = p(a), y = p(b);
+    return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * f).toString(16).padStart(2, '0')).join('');
+  }
 
   window.stackedArea = function (root, opts) {
     // Mirroring hooks; each draw() points them at its own elements.
@@ -251,10 +260,13 @@
       // into each other, then clipped back to the run's real top edge. Below the
       // run, the lower bands cover the blur as they cover everything else.
       let blendGroup = null;
+      // With a band selected the others are faded toward the surface (not made
+      // transparent: each band is painted over the ones above it).
+      const fillOf = s => opts.selected == null || s.key === opts.selected ? s.color : mix(s.color, SURFACE, 0.7);
       series.slice().reverse().forEach(s => {
         const i = series.indexOf(s);
         const inRun = s.blend || (i > 0 && series[i - 1].blend);
-        if (!inRun) { blendGroup = null; return svg('polygon', { points: topEdge(i) + ' ' + base, fill: s.color }, bands); }
+        if (!inRun) { blendGroup = null; return svg('polygon', { points: topEdge(i) + ' ' + base, fill: fillOf(s) }, bands); }
         if (!blendGroup) {  // the run's top band
           const fid = 'sa-blend-' + (++clipSeq), cid = 'sa-blendclip-' + clipSeq;
           const defs = svg('defs', {}, bands);
@@ -359,7 +371,13 @@
         dragFrom = null;
         endBrush();
         emit('onBrushMove', null);
-        if (Math.abs(b - a) >= 8) opts.onBrush(tAt(Math.min(a, b)), tAt(Math.max(a, b)));
+        if (Math.abs(b - a) >= 8) return opts.onBrush(tAt(Math.min(a, b)), tAt(Math.max(a, b)));
+        if (opts.onPick) {  // a click: the band under the pointer at the nearest sample
+          const j = nearest(b);
+          const v = (M.top + ih - (e.clientY - svgEl.getBoundingClientRect().top)) / ih * yMax;
+          const i = stacks[j].findIndex(([lo, hi]) => hi > lo && v >= lo && v < hi);
+          opts.onPick(i < 0 ? null : series[i].key);
+        }
       });
       hit.addEventListener('pointercancel', () => { dragFrom = null; endBrush(); emit('onBrushMove', null); });
       hit.addEventListener('pointerleave', () => { if (dragFrom === null) { hide(); emit('onHover', null); } });

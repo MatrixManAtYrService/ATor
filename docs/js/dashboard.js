@@ -30,7 +30,8 @@ function filtersFromUrl() {
   currentTab = (q.get('tab') === 'transitions' || q.get('tr') === '1') ? 'transitions' : 'states';
   setBank('f-old', q.get('old'));
   setBank('f-new', q.get('new'));
-  if (document.querySelector('#f-cohort input')) setBank('f-cohort', q.get('cohorts'));
+  const cs = document.getElementById('f-cohort');
+  if (cs.options.length > 1) cs.value = [...cs.options].some(o => o.value === q.get('cohort')) ? q.get('cohort') : '';
   applyTab();
   document.getElementById('f-autorefresh').checked = q.get('ar') !== '0';
   plotSel.clear();
@@ -59,7 +60,7 @@ function filtersToUrl() {
   changes.tab = currentTab === 'transitions' ? 'transitions' : null;
   changes.old = bankToUrl('f-old');
   changes.new = bankToUrl('f-new');
-  if (document.querySelector('#f-cohort input')) changes.cohorts = bankToUrl('f-cohort');
+  if (document.getElementById('f-cohort').options.length > 1) changes.cohort = document.getElementById('f-cohort').value || null;
   changes.tr = null;
   changes.ar = document.getElementById('f-autorefresh').checked ? null : '0';
   // Each pick at its color slot's position (empty for a free slot), so a shared
@@ -142,16 +143,17 @@ function render() {
   const trTab = currentTab === 'transitions';
   const oldPick = bankValues('f-old');
   const newPick = bankValues('f-new');
-  const cohorts = cohortMode() ? bankValues('f-cohort') : null;  // By Last Seen: the cohort picker
+  const cohort = cohortPick();  // By Last Seen: the list's "Last seeded month"
+  const lastseen = chartView === 'lastseen';
   filtered = allRows.filter(r => {
     if (trTab) {
       // The Transitions tab has its own filters and ignores the States ones:
-      // old/new status, or (By Last Seen) the cohort at the range's end.
+      // old/new status, or (By Last Seen) the month picked, as of the range's end.
       const t = tr && transitions.map.get(r.btih);
       if (!t || t.old === t.new) return false;
-      return cohorts ? cohorts.has(t.cohort) : oldPick.has(t.old) && newPick.has(t.new);
+      return lastseen ? !cohort || t.cohort === cohort : oldPick.has(t.old) && newPick.has(t.new);
     }
-    if (cohorts && !cohorts.has(cohortOfRow(r))) return false;
+    if (cohort && cohortOfRow(r) !== cohort) return false;
     if (danger && r.danger !== danger) return false;
     if (source && r.source !== source) return false;
     if (type === 'content' && r.is_metadata) return false;
@@ -403,35 +405,29 @@ function cohortOfSample(c, at) {
   if (c.f == null || c.f > at) return 'never';
   return c.z != null ? monthOf(c.z) : 'seeded';
 }
-const cohortMode = () => chartView === 'lastseen' && document.querySelector('#f-cohort input') !== null;
-
-// The list's cohort picker (By Last Seen): one chip per cohort, with how many
-// of the current snapshot's torrents are in it.
-function buildCohortPicker() {
-  const box = document.getElementById('f-cohort');
-  const was = document.querySelector('#f-cohort input') ? bankToUrl('f-cohort') : urlParams().get('cohorts');
-  box.querySelectorAll('label').forEach(l => l.remove());
+// The list's "Last seeded month" (By Last Seen): '' (all), 'never' or 'YYYY-MM'.
+const cohortPick = () => chartView === 'lastseen' ? document.getElementById('f-cohort').value : '';
+function buildCohortSelect() {
+  const sel = document.getElementById('f-cohort');
+  const was = sel.options.length > 1 ? sel.value : (urlParams().get('cohort') || '');
   const counts = {};
   for (const r of allRows) { const c = cohortOfRow(r); counts[c] = (counts[c] || 0) + 1; }
-  const chip = (value, label, color) => {
-    const l = document.createElement('label');
-    l.className = 'chip';
-    l.innerHTML = '<input type="checkbox" value="' + value + '" checked onchange="render()">' +
-      '<span class="badge cohort-chip"><span class="cohort-swatch" style="background:' + color + '"></span>' +
-      esc(label) + ' <span class="cohort-n">' + (counts[value] || 0).toLocaleString() + '</span></span>';
-    box.appendChild(l);
-  };
-  const css = getComputedStyle(document.documentElement);
-  chip('never', 'never seeded', css.getPropertyValue('--st-dead').trim());
-  for (const m of cohortMonths) chip(m, cohortLabel(m), cohortColor(m));
-  chip('seeded', 'seeded now', 'var(--text2)');
-  setBank('f-cohort', was);
+  const opt = (value, label) => '<option value="' + value + '">' + esc(label) +
+    (value ? ' (' + (counts[value] || 0).toLocaleString() + ')' : '') + '</option>';
+  sel.innerHTML = opt('', 'All') + opt('never', 'Never seeded') +
+    cohortMonths.slice().reverse().map(m => opt(m, cohortLabel(m))).join('');
+  sel.value = [...sel.options].some(o => o.value === was) ? was : '';
 }
-
-// Uncheck every cohort, so one or two can be picked from scratch.
-function clearCohorts() {
-  for (const b of bankBoxes('f-cohort')) b.checked = false;
+// Picked in the dropdown or by clicking the chart: filter the list, and show
+// the pick on the chart.
+window.repaintTrend = () => {};
+function onCohortPick() {
+  if (document.getElementById('f-cohort').value === 'never' && hideNever) {  // picked, so show it
+    hideNever = false;
+    setUrlParams({ nonever: null });
+  }
   render();
+  window.repaintTrend();
 }
 
 // By Last Seen swaps the Transitions tab's status pickers for the cohort picker
@@ -577,8 +573,9 @@ async function renderTrendCharts(current) {
     show();
     render();
   };
+  window.repaintTrend = () => paint();
   setCohortMonths(firstMs, lastMs);
-  buildCohortPicker();
+  buildCohortSelect();
 
   // One chart; its header has the Torrents | Terabytes toggle (the shapes are
   // close, so both at once mostly repeat each other).
@@ -654,7 +651,13 @@ async function renderTrendCharts(current) {
     if (!lastseen) latest = pick(current);  // By Last Seen: its last point is the latest scrape
     stackedArea(document.getElementById('chart-torrents'), {
       series: chartSeries, domain: [view.from, view.to], title: head, bandLabels: false, legendBottomFirst: lastseen,
-      ...(cohortKey ? { legendFilter: s => s.key === 'never', legendExtra: cohortKey, legendRows: true, dividerWidth: 1, tipSkipZero: true } : {}),
+      ...(cohortKey ? { legendFilter: s => s.key === 'never', legendExtra: cohortKey, legendRows: true, dividerWidth: 1, tipSkipZero: true,
+        selected: cohortPick() || null,
+        onPick: key => {  // a band's month into the list's filter; the same band again, or no band, clears it
+          const sel = document.getElementById('f-cohort');
+          sel.value = key && key !== sel.value && [...sel.options].some(o => o.value === key) ? key : '';
+          onCohortPick();
+        } } : {}),
       ...(tbMode ? { fmt: tb } : {}),
       latest,
       points: data.map(r => ({ t: new Date(r.t), span: r.span, v: pick(r) })),

@@ -100,14 +100,13 @@
     </select>
     <button class="btn" onclick="exportMagnets()"><span class="icon icon-sm icon-download"></span> Export Magnets</button>
     <button class="btn" onclick="exportCSV()"><span class="icon icon-sm icon-download"></span> Export CSV</button>
-    <button class="btn plot-clear" onclick="clearPlotted()" hidden>Clear plotted</button>
   </div>
 
   <div class="controls" id="cohort-controls" hidden>
-    <fieldset class="status-bank cohort-bank" id="f-cohort">
-      <legend>Last seeded <span class="icon icon-info th-info" title="By Last Seen: list only the torrents in these cohorts (the month a missing torrent was last seen with a seeder); on Transitions, the cohort at the end of the range"></span></legend>
-    </fieldset>
-    <button type="button" class="btn" onclick="clearCohorts()">Clear selection</button>
+    <label class="cohort-pick">Last seeded month
+      <select id="f-cohort" onchange="onCohortPick()"><option value="">All</option></select>
+      <span class="icon icon-info th-info" title="List only the torrents last seen with a seeder in this month (on Transitions: as of the end of the range). Click a band in the chart to pick its month, again to go back to All."></span>
+    </label>
   </div>
 
   <div class="count-line" id="count-line"></div>
@@ -115,7 +114,10 @@
   <div class="trend-chart seed-history" id="seed-history" hidden>
     <div class="sa-head">
       <div class="sa-title">Seeders over time</div>
-      <button type="button" class="sa-table-btn" id="seed-toggle" onclick="toggleSeedHistory()">Hide</button>
+      <span class="sa-head-btns">
+        <button type="button" class="sa-table-btn plot-clear" onclick="clearPlotted()" hidden>Clear plotted</button>
+        <button type="button" class="sa-table-btn" id="seed-toggle" onclick="toggleSeedHistory()">Hide</button>
+      </span>
     </div>
     <div id="seed-history-body"></div>
   </div>
