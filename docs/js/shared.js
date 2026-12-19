@@ -36,6 +36,7 @@ const DATA_SOURCES = [
   { url: SNAPSHOT_DATA_BASE + 'swarm_triage.json', label: '6-hourly snapshot' },
 ];
 const HISTORY_SOURCES = [
+  { url: 'history.jsonl', label: 'local file' },
   ...(LIVE_DATA_BASE ? [{ url: LIVE_DATA_BASE + 'history.jsonl', label: 'live' }] : []),
   { url: SNAPSHOT_DATA_BASE + 'history.jsonl', label: '6-hourly snapshot' },
 ];

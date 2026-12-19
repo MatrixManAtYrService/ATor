@@ -53,6 +53,18 @@
   const HOUR = 3600e3, DAY = 24 * HOUR;
   function timeTicks(t0, t1, maxTicks) {
     const span = t1 - t0;
+    if (span / (14 * DAY) > maxTicks) {
+      // Months: first of the month, every k months.
+      const months = span / (30.4 * DAY);
+      const k = [1, 2, 3, 6, 12].find(m => months / m <= maxTicks) || 12;
+      const d = new Date(t0); d.setHours(0, 0, 0, 0); d.setDate(1);
+      const ticks = [];
+      while (d.getTime() <= t1) {
+        if (d.getTime() >= t0 && d.getMonth() % k === 0) ticks.push(d.getTime());
+        d.setMonth(d.getMonth() + 1);
+      }
+      return { ticks, step: 30 * DAY };
+    }
     const steps = [HOUR, 2 * HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 7 * DAY, 14 * DAY, 30 * DAY];
     const step = steps.find(s => span / s <= maxTicks) || 60 * DAY;
     // Align to local midnight-based boundaries.
@@ -65,6 +77,10 @@
   }
   function tickLabel(t, step) {
     const d = new Date(t);
+    if (step >= 30 * DAY)
+      return d.getMonth() === 0
+        ? d.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })
+        : d.toLocaleDateString(undefined, { month: 'short' });
     if (step >= DAY || (d.getHours() === 0 && d.getMinutes() === 0))
       return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
     return d.toLocaleTimeString(undefined, { hour: 'numeric' });
@@ -125,13 +141,12 @@
       return;
     }
 
-    // Cumulative stack per point.
-    const stacks = points.map(p => {
+    const stackOf = p => {
       let acc = 0;
       return series.map(s => { const y0 = acc; acc += p.v[s.key] || 0; return [y0, acc]; });
-    });
+    };
     const t0 = points[0].t.getTime(), t1 = last.t.getTime();
-    const yMaxRaw = Math.max(...stacks.map(st => st[st.length - 1][1]));
+    const yMaxRaw = Math.max(...points.map(p => series.reduce((a, s) => a + (p.v[s.key] || 0), 0)));
     const yStep = niceStep(yMaxRaw, 3);
     const yMax = Math.ceil(yMaxRaw / yStep) * yStep;
 
@@ -158,8 +173,19 @@
         svg('text', { x: x(t), y: H - 5, 'text-anchor': 'middle' }, g).textContent = tickLabel(t, step);
       }
 
+      // At most one sample per pixel column (the latest in it); first and last kept.
+      const dp = [];
+      let col = -1;
+      points.forEach((p, j) => {
+        const c = Math.floor(x(p.t.getTime()));
+        if (c === col) dp[dp.length - 1] = p;
+        else { dp.push(p); col = c; }
+      });
+      if (dp[0] !== points[0]) dp.unshift(points[0]);
+      const stacks = dp.map(stackOf);
+
       // Bands, bottom first; then a 2px surface line on each band's top edge as the gap.
-      const xs = points.map(p => x(p.t.getTime()));
+      const xs = dp.map(p => x(p.t.getTime()));
       series.forEach((s, i) => {
         const top = xs.map((xx, j) => `${xx},${y(stacks[j][i][1])}`);
         const bot = xs.map((xx, j) => `${xx},${y(stacks[j][i][0])}`).reverse();
@@ -193,11 +219,11 @@
         cross.setAttribute('x1', xs[j]); cross.setAttribute('x2', xs[j]);
         cross.setAttribute('visibility', 'visible');
         tip.textContent = '';
-        el('div', 'sa-tip-time', tip, fullTime(points[j].t));
+        el('div', 'sa-tip-time', tip, fullTime(dp[j].t));
         for (const s of series.slice().reverse()) {
           const row = el('div', 'sa-tip-row', tip);
           const key = el('span', 'sa-tip-key', row); key.style.background = s.color;
-          el('strong', null, row, fmt(points[j].v[s.key] || 0));
+          el('strong', null, row, fmt(dp[j].v[s.key] || 0));
           el('span', 'sa-tip-label', row, s.label);
         }
         tip.hidden = false;

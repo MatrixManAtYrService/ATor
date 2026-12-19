@@ -21,6 +21,12 @@
 
 /* Stats */
 .stats-wrap { grid-area: stats; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-self: stretch; min-width: 0; }
+.range-bar { grid-column: 1 / -1; justify-self: end; display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.range-bar[hidden] { display: none; }
+.range-bar button { background: var(--bg2); color: var(--text2); border: none; border-left: 1px solid var(--border); padding: 4px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.range-bar button:first-child { border-left: none; }
+.range-bar button:hover { color: var(--text); }
+.range-bar button[aria-pressed="true"] { background: var(--bg3); color: var(--text); box-shadow: inset 0 -2px 0 var(--blue); }
 .trend-chart { background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px 4px; min-width: 0; }
 
 /* Stacked-area chart (js/stackchart.js) */

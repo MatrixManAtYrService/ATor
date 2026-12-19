@@ -339,17 +339,44 @@ async function renderTrendCharts(current) {
   } catch (e) { /* no history: draw from the current snapshot alone */ }
   // The table's snapshot is the source of truth for "now".
   if (!rows.length || rows[rows.length - 1].scrape_time < current.scrape_time) rows.push(current);
-  const pts = (pick) => rows.map(r => ({ t: new Date(r.scrape_time), v: pick(r) }));
-  stackedArea(document.getElementById('chart-torrents'), {
-    title: 'Torrents by status',
-    series,
-    points: pts(r => ({ dead: r.dead, critical: r.critical, endangered: r.endangered, healthy: r.healthy })),
-  });
+  const all = rows.map(r => ({ t: new Date(r.scrape_time), r }));
+  const span = all[all.length - 1].t - all[0].t;
   const tb = n => n.toLocaleString(undefined, { maximumFractionDigits: 0 }) + ' TB';
-  stackedArea(document.getElementById('chart-tb'), {
-    title: 'Data by status (TB)',
-    series,
-    fmt: tb,
-    points: pts(r => ({ dead: r.dead_tb, critical: r.critical_tb, endangered: r.endangered_tb, healthy: r.healthy_tb })),
+
+  function draw(rangeMs) {
+    const from = rangeMs ? all[all.length - 1].t.getTime() - rangeMs : -Infinity;
+    const inRange = all.filter(p => p.t.getTime() >= from);
+    stackedArea(document.getElementById('chart-torrents'), {
+      title: 'Torrents by status',
+      series,
+      points: inRange.map(({ t, r }) => ({ t, v: { dead: r.dead, critical: r.critical, endangered: r.endangered, healthy: r.healthy } })),
+    });
+    stackedArea(document.getElementById('chart-tb'), {
+      title: 'Data by status (TB)',
+      series,
+      fmt: tb,
+      points: inRange.map(({ t, r }) => ({ t, v: { dead: r.dead_tb, critical: r.critical_tb, endangered: r.endangered_tb, healthy: r.healthy_tb } })),
+    });
+  }
+
+  // Range buttons: only the ones shorter than the history we have, plus All.
+  const DAYMS = 864e5;
+  const ranges = [['1D', DAYMS], ['1W', 7 * DAYMS], ['1M', 30 * DAYMS], ['6M', 182 * DAYMS]]
+    .filter(([, ms]) => span > ms).concat([['All', null]]);
+  const bar = document.getElementById('range-bar');
+  bar.textContent = '';
+  const buttons = ranges.map(([label, ms]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.addEventListener('click', () => select(label, ms));
+    bar.appendChild(b);
+    return [label, b];
   });
+  function select(label, ms) {
+    for (const [l, b] of buttons) b.setAttribute('aria-pressed', String(l === label));
+    draw(ms);
+  }
+  bar.hidden = ranges.length < 2;
+  select('All', null);
 }
