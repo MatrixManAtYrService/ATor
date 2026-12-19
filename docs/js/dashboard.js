@@ -139,7 +139,7 @@ function render() {
   const trTab = currentTab === 'transitions';
   const oldPick = bankValues('f-old');
   const newPick = bankValues('f-new');
-  const cohort = cohortPick();  // By Last Seen: the list's "Last seeded month"
+  const cohort = cohortPick();  // By Last Seen: the list's "Last seed"
   const lastseen = chartView === 'lastseen';
   filtered = allRows.filter(r => {
     if (trTab) {
@@ -457,7 +457,7 @@ function cohortOfSample(c, at) {
   if (c.f == null || c.f > at) return 'never';
   return c.z != null ? cohortOf(c.z) : 'seeded';
 }
-// The list's "Last seeded month" (By Last Seen): '' (all), 'never' or a cohort key.
+// The list's "Last seed" (By Last Seen): '' (all), 'never' or a cohort key.
 const cohortPick = () => chartView === 'lastseen' ? document.getElementById('f-cohort').value : '';
 function buildCohortSelect() {
   const sel = document.getElementById('f-cohort');
