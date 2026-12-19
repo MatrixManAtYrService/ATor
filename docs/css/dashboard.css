@@ -186,6 +186,11 @@ th.plot-col[hidden] { display: none; }
 .sa-legend-rows > .sa-legend-item > :first-child { grid-column: 1; }
 .sa-legend-rows > .sa-legend-item > strong { text-align: right; }
 .sa-legend-rows > .sa-legend-item > .sa-swatch { justify-self: end; }
+.sa-legend-groups { display: grid; column-gap: 6px; row-gap: 1px; align-items: center; justify-items: start; }
+.sa-legend-groups > strong { justify-self: end; }
+.sa-legend-groups > .sa-legend-label { margin-right: 14px; display: inline-flex; align-items: center; gap: 4px; }
+.sa-legend-group { grid-column: 1; color: var(--text2); font-size: 12px; margin-right: 6px; }
+.sa-legend-groups > .sa-swatch { justify-self: end; }
 .cohort-range { display: inline-flex; align-items: center; gap: 5px; }
 .sa-legend-hidden > :not(.legend-hide) { opacity: 0.45; }
 .legend-hide { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; color: var(--text2); cursor: pointer; }

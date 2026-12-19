@@ -349,20 +349,32 @@ const STATUS_SERIES = [
   { key: 'endangered', label: 'Endangered', color: 'var(--st-endangered)', divider: false, blend: true, info: '3–5 seeders' },
   { key: 'healthy', label: 'Healthy', color: 'var(--st-healthy)', info: 'More than 5 seeders' },
 ];
-// With per-count data (s1..s5): a discrete step for each seeder count below
-// healthy, from orange (1) through yellow (3) toward green (5 is a yellow-green
-// still clearly short of healthy's).
+// With per-count data: a discrete step for each seeder count, 1 to 5, then
+// healthy split at 6-8 and 9+, one ramp from orange (1) through yellow (3) to
+// green (9+). The key groups them under the status names used below.
 const STEP_SERIES = (() => {
   const orange = [0xf1, 0x91, 0x00], yellow = [0xff, 0xe2, 0x55], green = [0x2e, 0x9e, 0x3d];  // --st-critical, --st-endangered, --st-healthy
   const lerp = (x, y, f) => '#' + x.map((v, j) => Math.round(v + (y[j] - v) * f).toString(16).padStart(2, '0')).join('');
-  const colorFor = k => k <= 3 ? lerp(orange, yellow, (k - 1) / 2) : lerp(yellow, green, (k - 3) * 0.3);
-  const steps = [1, 2, 3, 4, 5].map(k => {
-    return { key: 's' + k, label: k + (k === 1 ? ' seeder' : ' seeders'), divider: false,
-      color: colorFor(k),
-      info: (k <= 2 ? 'Critical' : 'Endangered') + ': exactly ' + k + (k === 1 ? ' seeder' : ' seeders') };
-  });
-  return [STATUS_SERIES[0], STATUS_SERIES[1], ...steps, STATUS_SERIES[4]];
+  const band = (key, short, label, color, info) => ({ key, short, label, color, info, divider: false });
+  const n = k => k + (k === 1 ? ' seeder' : ' seeders');
+  return [
+    { ...STATUS_SERIES[0], short: 'long term' },
+    { ...STATUS_SERIES[1], short: 'transient' },
+    band('s1', '1', n(1), lerp(orange, yellow, 0), 'Critical: exactly 1 seeder'),
+    band('s2', '2', n(2), lerp(orange, yellow, 0.5), 'Critical: exactly 2 seeders'),
+    band('s3', '3', n(3), lerp(orange, yellow, 1), 'Endangered: exactly 3 seeders'),
+    band('s4', '4', n(4), lerp(yellow, green, 0.25), 'Endangered: exactly 4 seeders'),
+    band('s5', '5', n(5), lerp(yellow, green, 0.5), 'Endangered: exactly 5 seeders'),
+    band('s6_8', '6–8', '6–8 seeders', lerp(yellow, green, 0.75), 'Healthy: 6 to 8 seeders'),
+    { ...band('h9', '9+', '9+ seeders', 'var(--st-healthy)', 'Healthy: 9 or more seeders'), divider: true },
+  ];
 })();
+const STEP_GROUPS = [
+  { label: 'Healthy', keys: ['h9', 's6_8'] },
+  { label: 'Endangered', keys: ['s5', 's4', 's3'] },
+  { label: 'Critical', keys: ['s2', 's1'] },
+  { label: 'Incomplete', keys: ['lapsed', 'dead'] },
+];
 
 // Until the charts are drawn, their placeholders say what they're waiting on.
 function trendStatus(msg, failed) {
@@ -457,7 +469,9 @@ async function renderTrendCharts(current) {
   const css = getComputedStyle(document.documentElement);
   const resolve = c => c.startsWith('var(') ? css.getPropertyValue(c.slice(4, -1)).trim() : c;
   // Seeder-count steps when the data has them (older or upstream data: the statuses, blended).
-  const series = (current.s1 !== undefined ? STEP_SERIES : STATUS_SERIES).map(s => ({ ...s, color: resolve(s.color) }));
+  const steps = current.s6_8 !== undefined;
+  if (steps) current = { ...current, h9: current.healthy - current.s6_8, h9_tb: current.healthy_tb - current.s6_8_tb };
+  const series = (steps ? STEP_SERIES : STATUS_SERIES).map(s => ({ ...s, color: resolve(s.color) }));
   const tb = n => n.toLocaleString(undefined, { maximumFractionDigits: 0 }) + ' TB';
   const lastMs = new Date(current.scrape_time).getTime();
 
@@ -669,6 +683,7 @@ async function renderTrendCharts(current) {
     if (!lastseen) latest = pick(current);  // By Last Seen: its last point is the latest scrape
     stackedArea(document.getElementById('chart-torrents'), {
       series: chartSeries, domain: [view.from, view.to], title: head, bandLabels: false, legendBottomFirst: lastseen,
+      ...(!lastseen && steps ? { legendGroups: STEP_GROUPS } : {}),
       ...(cohortKey ? { legendFilter: s => s.key === 'never', legendExtra: cohortKey, legendRows: true, dividerWidth: 1, tipSkipZero: true,
         selected: cohortPick() || null,
         onPick: key => {  // a band's month into the list's filter; the same band again, or no band, clears it
@@ -688,7 +703,8 @@ async function renderTrendCharts(current) {
 
 const STATUS_COLS = 'dead::DOUBLE dead, lapsed::DOUBLE lapsed, critical::DOUBLE critical, endangered::DOUBLE endangered, ' +
   'healthy::DOUBLE healthy, dead_tb, lapsed_tb, critical_tb, endangered_tb, healthy_tb, ' +
-  [1, 2, 3, 4, 5].map(k => `s${k}::DOUBLE s${k}, s${k}_tb`).join(', ');
+  [1, 2, 3, 4, 5].map(k => `s${k}::DOUBLE s${k}, s${k}_tb`).join(', ') +
+  ', s6_8::DOUBLE s6_8, s6_8_tb, (healthy - s6_8)::DOUBLE h9, healthy_tb - s6_8_tb h9_tb';
 const HOURMS = 36e5;
 
 // Each view is a query against the finest tier that covers it: hourly for the

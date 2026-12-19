@@ -12,6 +12,8 @@
  *   legendFilter: s => bool,    // which series get a legend item (default: all)
  *   legendExtra: Node,          // appended to the legend (e.g. a key for the series left out)
  *   legendRows: true,           // one legend item per row
+ *   legendGroups: [{ label, keys }],   // rows of items under a name, as a grid (colors line up);
+ *                               // items use s.short for their label when given
  *   dividerWidth: px,           // the lines between bands (default 2)
  *   tipSkipZero: true,          // leave bands at 0 out of the hover tooltip
  *   selected: key,              // this band at full color, the others faded
@@ -152,7 +154,27 @@
     const now = opts.latest || (last && last.v);
     const legend = el('div', 'sa-legend', root);
     if (opts.legendRows) legend.classList.add('sa-legend-rows');
-    for (const s of opts.legendBottomFirst ? legendSeries : legendSeries.slice().reverse()) {
+    if (opts.legendGroups) {
+      legend.classList.add('sa-legend-groups');
+      legend.style.gridTemplateColumns = 'auto repeat(' + Math.max(...opts.legendGroups.map(g => g.keys.length)) + ', auto auto auto) 1fr';
+      for (const g of opts.legendGroups) {
+        el('span', 'sa-legend-group', legend, g.label);
+        for (const key of g.keys) {
+          const s = legendSeries.find(x => x.key === key);
+          if (!s) continue;
+          const sw = el('span', 'sa-swatch', legend); sw.style.background = s.color;
+          el('strong', null, legend, now ? fmt(now[s.key] || 0) : '—');
+          const lab = el('span', 'sa-legend-label', legend, s.short || s.label);
+          if (s.info) {
+            const i = el('span', 'icon icon-info sa-info', lab);
+            i.title = s.info;
+            i.setAttribute('aria-label', s.info);
+            i.setAttribute('role', 'img');
+          }
+        }
+      }
+    }
+    if (!opts.legendGroups) for (const s of opts.legendBottomFirst ? legendSeries : legendSeries.slice().reverse()) {
       if (opts.legendFilter && !opts.legendFilter(s)) continue;
       const item = el('span', 'sa-legend-item', legend);
       const sw = el('span', 'sa-swatch', item); sw.style.background = s.color;
