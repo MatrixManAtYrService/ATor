@@ -10,7 +10,9 @@
   align-items: start;
 }
 .header { grid-area: title; min-width: 240px; align-self: start; }
-.header h1 { font-size: 24px; margin-bottom: 2px; white-space: nowrap; }
+.header h1 { font-size: 24px; margin-bottom: 2px; }
+/* Keep the title clear of the floating "Data as of" badge (static below 700px). */
+@media (min-width: 701px) { .header { padding-right: 360px; } }
 .header h1 span { color: var(--red); }
 .subtitle { color: var(--text2); font-size: 13px; margin-bottom: 2px; }
 .scrape-time { color: var(--text); font-size: 15px; }
