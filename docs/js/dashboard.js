@@ -319,7 +319,7 @@ const STATUS_SERIES = [
     info: '0 seeders, and never seen with a seeder since history began: nobody is known to have the whole torrent' },
   { key: 'lapsed', label: 'Incomplete (transient)', color: 'var(--st-lapsed)',
     info: '0 seeders now, but seen with at least one seeder before' },
-  { key: 'critical', label: 'Critical', color: 'var(--st-critical)', divider: false, info: '1–2 seeders' },
+  { key: 'critical', label: 'Critical', color: 'var(--st-critical)', divider: false, blend: true, info: '1–2 seeders' },
   { key: 'endangered', label: 'Endangered', color: 'var(--st-endangered)', divider: false, blend: true, info: '3–5 seeders' },
   { key: 'healthy', label: 'Healthy', color: 'var(--st-healthy)', info: 'More than 5 seeders' },
 ];
