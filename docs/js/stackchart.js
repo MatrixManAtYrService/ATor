@@ -6,6 +6,7 @@
  *                               // info: hover text for an (i) icon after the legend label
  *                               // blend: true fades this band into the one above (no crisp edge)
  *   bandLabels: false,          // leave the band names off the plot (the legend still has them)
+ *   legendBottomFirst: true,    // legend in stack order from the bottom band (default: top first)
  *                               // drops the line between this band and the one above
  *   points: [{ t: Date, v: { key: number }, span? }],   // any spacing; x is real time;
  *                               // span (ms): the point summarizes a bucket that long, centred on t
@@ -133,7 +134,7 @@
     const last = points[points.length - 1];
     const now = opts.latest || (last && last.v);
     const legend = el('div', 'sa-legend', root);
-    for (const s of series.slice().reverse()) {
+    for (const s of opts.legendBottomFirst ? series : series.slice().reverse()) {
       const item = el('span', 'sa-legend-item', legend);
       const sw = el('span', 'sa-swatch', item); sw.style.background = s.color;
       el('strong', null, item, now ? fmt(now[s.key] || 0) : '—');

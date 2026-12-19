@@ -586,7 +586,7 @@ async function renderTrendCharts(current) {
     const pick = r => Object.fromEntries(chartSeries.map(s => [s.key, r[k(s.key)]]));
     if (!lastseen) latest = pick(current);  // By Last Seen: its last point is the latest scrape
     stackedArea(document.getElementById('chart-torrents'), {
-      series: chartSeries, domain: [view.from, view.to], title: head, bandLabels: false,
+      series: chartSeries, domain: [view.from, view.to], title: head, bandLabels: false, legendBottomFirst: lastseen,
       ...(tbMode ? { fmt: tb } : {}),
       latest,
       points: data.map(r => ({ t: new Date(r.t), span: r.span, v: pick(r) })),
