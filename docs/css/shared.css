@@ -72,7 +72,6 @@ a:hover { text-decoration: underline; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* Footer */
-.footer { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); color: var(--text2); font-size: 12px; line-height: 1.6; }
 
 /* Delta */
 .delta-neg { color: var(--red); font-size: 11px; }

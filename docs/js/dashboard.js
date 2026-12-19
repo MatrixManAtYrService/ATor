@@ -32,6 +32,11 @@ function filtersFromUrl() {
   setBank('f-new', q.get('new'));
   applyTab();
   document.getElementById('f-autorefresh').checked = q.get('ar') !== '0';
+  plotSel.clear();
+  for (const id of (q.get('plot') || '').split(',').filter(Boolean)) {
+    const r = allRows.find(x => x.btih.startsWith(id));
+    if (r && plotSel.size < MAX_LINES) plotSel.set(r.btih, freeSlot());
+  }
 }
 // Banks of status checkboxes (Transitions tab). In the URL: absent = all on,
 // otherwise the ones that are on, comma separated ('none' when none are).
@@ -55,6 +60,7 @@ function filtersToUrl() {
   changes.new = bankToUrl('f-new');
   changes.tr = null;
   changes.ar = document.getElementById('f-autorefresh').checked ? null : '0';
+  changes.plot = [...plotSel.keys()].map(b => b.slice(0, PLOT_ID_LEN)).join(',');
   setUrlParams(changes);
 }
 const PAGE = 300;
@@ -185,6 +191,7 @@ function render() {
     : trTab ? (transitions.view ? 'Comparing statuses at the start and end of the range…' : '')
     : 'Showing ' + filtered.length.toLocaleString() + ' of ' + allRows.length.toLocaleString() + ' torrents';
   document.getElementById('th-old-status').hidden = !tr;
+  document.getElementById('th-plot').hidden = !plotColumn();
   for (const col of ['change', 'swarm_state', 'old_seeders', 'anna_score'])
     document.querySelector('th[data-col="' + col + '"]').hidden = tr;
   document.getElementById('th-status-label').textContent = tr ? 'New status' : 'Status';
@@ -198,6 +205,7 @@ function render() {
   shown = 0;
   document.getElementById('tbody').innerHTML = '';
   renderPage();
+  scheduleSeedHistory();
 }
 
 // A count at the start and end of a range: '6', or '2 → 6' when it changed.
@@ -226,6 +234,7 @@ function renderPage() {
     const badge = d => '<span class="badge badge-' + d + '">' + statusLabel(d) + '</span>';
     h += '<tr class="danger-' + (t ? t.new : r.danger) + (t ? ' jump-row' : '') + '" data-i="' + i + '"' +
       (t ? ' title="Show this torrent on the States tab"' : '') + '>' +
+      (plotColumn() ? plotCell(r) : '') +
       (t ? '<td>' + badge(t.old) + '</td><td>' + badge(t.new) + '</td>' : '<td>' + badge(r.danger) + '</td>') +
       (t
         ? '<td>' + fromTo(t.s0, t.s1, true) + '</td><td>' + fromTo(t.l0, t.l1, false) + '</td>' +
@@ -502,6 +511,44 @@ async function parquetTrendSource(lastMs) {
       const rows = await db.query(sql);
       return { label, counts: new Map(rows.map(r => [r.btih, { s: r.s, l: r.l }])) };
     },
+    // Seeders over time for a few torrents, from the finest tier covering
+    // [from, to]: { series: Map(btih -> [{ t, v }]), bucket: averaging bucket in ms (0 for hourly) }.
+    async seriesFor(btihs, from, to, nowRows) {
+      const ids = btihs.filter(b => /^[0-9a-f]{40}$/.test(b)).map(b => `'${b}'`).join(',');
+      if (!ids) return { series: new Map(), bucket: 0 };
+      const len = to - from, tt = pq('torrents.parquet');
+      const files = names => `read_parquet([${names.map(n => `'${base}${n}?v=${lastMs}'`).join(', ')}])`;
+      const ym = ms => new Date(ms).toISOString().slice(0, 7);
+      let sql, bucket;
+      if (from >= ext.first_hour - HOURMS && len <= 8 * 864e5) {
+        bucket = HOURMS;
+        sql = `select tt.btih, ${hourlyT} t, x.seeders::DOUBLE v from ${pq('hourly.parquet')} x join ${tt} tt using (tid)
+               where tt.btih in (${ids})`;
+      } else if (from >= ext.first_six && len <= 120 * 864e5) {
+        bucket = 6 * HOURMS;
+        const months = [];
+        for (let d = new Date(ym(Math.max(from - bucket, ext.first_six)) + '-01T00:00Z'); d.getTime() <= Math.min(to, lastMs); d.setUTCMonth(d.getUTCMonth() + 1))
+          months.push(`sixhourly/${ym(d.getTime())}.parquet`);
+        sql = `select tt.btih, epoch_ms(x.ts + interval 3 hour)::DOUBLE t, x.seeders_avg::DOUBLE v
+               from ${files(months)} x join ${tt} tt using (tid)
+               where tt.btih in (${ids}) and epoch_ms(x.ts) + ${bucket} <= ${lastMs}`;
+      } else {
+        bucket = 24 * HOURMS;
+        const years = [];
+        for (let y = new Date(Math.max(from - bucket, ext.first_day)).getUTCFullYear(); y <= new Date(Math.min(to, lastMs)).getUTCFullYear(); y++)
+          years.push(`daily/${y}.parquet`);
+        sql = `select tt.btih, epoch_ms(x.day::TIMESTAMP + interval 12 hour)::DOUBLE t, x.seeders_avg::DOUBLE v
+               from ${files(years)} x join ${tt} tt using (tid)
+               where tt.btih in (${ids}) and epoch_ms(x.day::TIMESTAMP) + ${bucket} <= ${lastMs}`;
+      }
+      const rows = await db.query(`select * from (${sql}) where t between ${from - bucket} and ${to + bucket} order by t`);
+      const series = new Map(btihs.map(b => [b, []]));
+      for (const r of rows) series.get(r.btih)?.push({ t: r.t, v: r.v });
+      // Buckets stop at the last complete one; the latest scrape stands for "now".
+      if (bucket > HOURMS && to >= lastMs - bucket)
+        for (const r of nowRows) series.get(r.btih)?.push({ t: lastMs, v: r.live_seeders >= 0 ? r.live_seeders : null });
+      return { series, bucket: bucket === HOURMS ? 0 : bucket };
+    },
     rows(from, to) {
       const len = to - from;
       let sql;
@@ -666,7 +713,7 @@ function setTab(name) {
    leaves just that torrent; clearing filters widens it from there. The jump gets its own
    history entry, so Back returns to the transitions list. */
 document.getElementById('tbody').addEventListener('click', e => {
-  if (currentTab !== 'transitions' || e.target.closest('button, a')) return;
+  if (currentTab !== 'transitions' || e.target.closest('button, a, input, label')) return;
   const tr = e.target.closest('tr[data-i]');
   const r = tr && filtered[+tr.dataset.i];
   if (!r) return;
@@ -682,3 +729,92 @@ document.getElementById('tbody').addEventListener('click', e => {
   jumpFilled = true;
   document.querySelector('.tabs').scrollIntoView({ block: 'start', behavior: 'smooth' });
 });
+
+/* Seeders over time: when the table lists 1 to 8 torrents (either tab), one
+   line per torrent over the chosen range (the whole history on All). Eight is
+   the most series the categorical palette keeps distinguishable. */
+const SERIES_COLORS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+const MAX_LINES = SERIES_COLORS.length;
+let seedTimer = null, seedKey = '', seedTicket = 0;
+
+/* With more than 8 rows, a Plot column lets readers pick up to 8 to chart.
+   Each pick keeps its color slot while checked; picks live in the URL as
+   btih prefixes. */
+const plotSel = new Map();   // btih -> color slot
+const PLOT_ID_LEN = 10;
+const plotColumn = () => filtered.length > MAX_LINES;
+function freeSlot() {
+  const used = new Set(plotSel.values());
+  for (let i = 0; i < MAX_LINES; i++) if (!used.has(i)) return i;
+  return -1;
+}
+function plotCell(r) {
+  const slot = plotSel.get(r.btih);
+  const on = slot !== undefined;
+  return '<td class="plot-col"><label class="plot-pick"><input type="checkbox" class="plot-box" data-btih="' + r.btih + '"' +
+    (on ? ' checked' : plotSel.size >= MAX_LINES ? ' disabled' : '') + '>' +
+    '<span class="plot-swatch"' + (on ? ' style="background:' + SERIES_COLORS[slot] + '"' : '') + '></span></label></td>';
+}
+document.getElementById('tbody').addEventListener('change', e => {
+  const box = e.target.closest('.plot-box');
+  if (!box) return;
+  const btih = box.dataset.btih;
+  if (box.checked && plotSel.size < MAX_LINES) plotSel.set(btih, freeSlot());
+  else plotSel.delete(btih);
+  // Refresh every visible box: swatches, and disabling once 8 are picked.
+  for (const b of document.querySelectorAll('#tbody .plot-box')) {
+    const slot = plotSel.get(b.dataset.btih);
+    b.checked = slot !== undefined;
+    b.disabled = slot === undefined && plotSel.size >= MAX_LINES;
+    b.nextElementSibling.style.background = slot === undefined ? '' : SERIES_COLORS[slot];
+  }
+  filtersToUrl();
+  scheduleSeedHistory();
+});
+
+function scheduleSeedHistory() {
+  clearTimeout(seedTimer);
+  seedTimer = setTimeout(showSeedHistory, 250);  // typing in search re-renders on every key
+}
+
+async function showSeedHistory() {
+  const panel = document.getElementById('seed-history');
+  const src = transitions.source;
+  const picking = plotColumn();
+  const rows = picking ? filtered.filter(r => plotSel.has(r.btih)) : filtered.slice();
+  const color = (r, i) => SERIES_COLORS[picking ? plotSel.get(r.btih) : i];
+  if (!filtered.length || !src || !src.seriesFor) {
+    panel.hidden = true; seedKey = '';
+    return;
+  }
+  if (!rows.length) {
+    panel.hidden = false; seedKey = '';
+    panel.innerHTML = '<div class="sa-empty">Check up to ' + MAX_LINES +
+      ' torrents in the Plot column to chart their seeders over time.</div>';
+    return;
+  }
+  const v = transitions.view;
+  const [from, to] = v ? [v.from, v.to] : [src.first, transitions.lastMs];
+  const key = rows.map((r, i) => r.btih + color(r, i)).join() + '|' + from + '|' + to + '|' + transitions.lastMs;
+  if (key === seedKey) return;
+  seedKey = key;
+  const mine = ++seedTicket;
+  panel.hidden = false;
+  panel.innerHTML = '<div class="sa-empty"><span class="mini-spinner"></span>Loading seeder history for ' +
+    rows.length + (rows.length === 1 ? ' torrent' : ' torrents') + '…</div>';
+  let res;
+  try {
+    res = await src.seriesFor(rows.map(r => r.btih), from, to, rows);
+  } catch (e) {
+    console.error('seeder history', e);
+    if (mine === seedTicket) panel.innerHTML = '<div class="sa-empty sa-failed">Couldn’t load seeder history: ' + esc(String(e.message || e)) + '</div>';
+    return;
+  }
+  if (mine !== seedTicket) return;  // the list or range changed meanwhile
+  lineChart(panel, {
+    title: 'Seeders over time',
+    domain: [from, to],
+    bucketMs: res.bucket,
+    series: rows.map((r, i) => ({ key: r.btih, label: r.name, color: color(r, i), points: res.series.get(r.btih) || [] })),
+  });
+}

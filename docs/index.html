@@ -10,6 +10,7 @@
 <body>
 <script src="js/shared.js"></script>
 <script src="js/stackchart.js"></script>
+<script src="js/linechart.js"></script>
 <script>injectAsOf();</script>
 
 <div class="container">
@@ -96,6 +97,8 @@
 
   <div class="count-line" id="count-line"></div>
 
+  <div class="trend-chart seed-history" id="seed-history" hidden></div>
+
   <div class="loading" id="loading">
     <div class="spinner"></div>
     <div>Loading torrent data&hellip;</div>
@@ -104,6 +107,7 @@
   <div class="table-wrap" id="table-wrap" style="display:none">
     <table>
       <thead><tr>
+        <th id="th-plot" class="plot-col" hidden>Plot <span class="icon icon-info th-info" title="Check up to 8 torrents to chart their seeders over time"></span></th>
         <th data-col="old_danger" id="th-old-status" onclick="setSort('old_danger')" hidden>Old status <span class="icon icon-info th-info" title="Status at the start of the selected time range"></span></th>
         <th data-col="danger" id="th-status" onclick="setSort('danger')"><span id="th-status-label">Status</span> <span class="icon icon-info th-info" title="Danger level based on live seeder count: incomplete (0: nobody has the whole torrent), critical (1-2), endangered (3-5), healthy (>5)"></span></th>
         <th data-col="live_seeders" onclick="setSort('live_seeders')">Seeders <span class="icon icon-info th-info" title="Current number of people seeding the complete torrent"></span></th>
@@ -121,11 +125,6 @@
     </table>
   </div>
 
-  <div class="footer">
-    <strong>ATor:</strong> Helping to preserve humanity's library, one torrent at a time.<br>
-    Seeding formula: <code>(seeders + 0.1 &times; leechers) &times; size_fraction + random(0, 2)</code> from Anna's Archive torrent page.<br>
-    A supplementary view built on <a href="https://github.com/Project-ELYX/ATor">Project-ELYX/ATor</a> (<a href="https://github.com/MatrixManAtYrService/ATor">this fork's source</a>) &middot; Data: Anna's Archive combined torrent catalog (Dec 10 2026 baseline), rolling updates.
-  </div>
 </div>
 
 <script src="js/dashboard.js"></script>
