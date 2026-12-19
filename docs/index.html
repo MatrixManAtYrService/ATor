@@ -61,6 +61,7 @@
     </fieldset>
     <button class="btn" onclick="exportMagnets()"><span class="icon icon-sm icon-download"></span> Export Magnets</button>
     <button class="btn" onclick="exportCSV()"><span class="icon icon-sm icon-download"></span> Export CSV</button>
+    <button class="btn plot-clear" onclick="clearPlotted()" hidden>Clear plotted</button>
   </div>
 
   <div class="controls" id="states-controls">
@@ -93,11 +94,18 @@
     </select>
     <button class="btn" onclick="exportMagnets()"><span class="icon icon-sm icon-download"></span> Export Magnets</button>
     <button class="btn" onclick="exportCSV()"><span class="icon icon-sm icon-download"></span> Export CSV</button>
+    <button class="btn plot-clear" onclick="clearPlotted()" hidden>Clear plotted</button>
   </div>
 
   <div class="count-line" id="count-line"></div>
 
-  <div class="trend-chart seed-history" id="seed-history" hidden></div>
+  <div class="trend-chart seed-history" id="seed-history" hidden>
+    <div class="sa-head">
+      <div class="sa-title">Seeders over time</div>
+      <button type="button" class="sa-table-btn" id="seed-toggle" onclick="toggleSeedHistory()">Hide</button>
+    </div>
+    <div id="seed-history-body"></div>
+  </div>
 
   <div class="loading" id="loading">
     <div class="spinner"></div>

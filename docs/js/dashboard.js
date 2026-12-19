@@ -196,6 +196,7 @@ function render() {
     : 'Showing ' + filtered.length.toLocaleString() + ' of ' + allRows.length.toLocaleString() + ' torrents';
   document.getElementById('th-old-status').hidden = !tr;
   document.getElementById('th-plot').hidden = !plotColumn();
+  updateClearPlotted();
   for (const col of ['change', 'swarm_state', 'old_seeders', 'anna_score'])
     document.querySelector('th[data-col="' + col + '"]').hidden = tr;
   document.getElementById('th-status-label').textContent = tr ? 'New status' : 'Status';
@@ -766,16 +767,31 @@ document.getElementById('tbody').addEventListener('change', e => {
   const btih = box.dataset.btih;
   if (box.checked && plotSel.size < MAX_LINES) plotSel.set(btih, freeSlot());
   else plotSel.delete(btih);
-  // Refresh every visible box: swatches, and disabling once 8 are picked.
+  plotPicksChanged();
+});
+
+// Refresh every visible box (swatches, disabling once 8 are picked), the
+// Clear plotted buttons, the URL and the chart.
+function plotPicksChanged() {
   for (const b of document.querySelectorAll('#tbody .plot-box')) {
     const slot = plotSel.get(b.dataset.btih);
     b.checked = slot !== undefined;
     b.disabled = slot === undefined && plotSel.size >= MAX_LINES;
     b.nextElementSibling.style.background = slot === undefined ? '' : SERIES_COLORS[slot];
   }
+  updateClearPlotted();
   filtersToUrl();
   scheduleSeedHistory();
-});
+}
+// 'Clear plotted' shows only while the Plot column is out and something is checked.
+function updateClearPlotted() {
+  const show = plotColumn() && plotSel.size > 0;
+  for (const b of document.querySelectorAll('.plot-clear')) b.hidden = !show;
+}
+function clearPlotted() {
+  plotSel.clear();
+  plotPicksChanged();
+}
 
 function scheduleSeedHistory() {
   clearTimeout(seedTimer);
@@ -784,6 +800,7 @@ function scheduleSeedHistory() {
 
 async function showSeedHistory() {
   const panel = document.getElementById('seed-history');
+  const body = document.getElementById('seed-history-body');
   const src = transitions.source;
   const picking = plotColumn();
   const rows = picking ? filtered.filter(r => plotSel.has(r.btih)) : filtered.slice();
@@ -792,9 +809,11 @@ async function showSeedHistory() {
     panel.hidden = true; seedKey = '';
     return;
   }
+  panel.hidden = false;
+  if (seedCollapsed) { seedKey = ''; return; }  // nothing to load while hidden
   if (!rows.length) {
-    panel.hidden = false; seedKey = '';
-    panel.innerHTML = '<div class="sa-empty">Check up to ' + MAX_LINES +
+    seedKey = '';
+    body.innerHTML = '<div class="sa-empty">Check up to ' + MAX_LINES +
       ' torrents in the Plot column to chart their seeders over time.</div>';
     return;
   }
@@ -804,22 +823,38 @@ async function showSeedHistory() {
   if (key === seedKey) return;
   seedKey = key;
   const mine = ++seedTicket;
-  panel.hidden = false;
-  panel.innerHTML = '<div class="sa-empty"><span class="mini-spinner"></span>Loading seeder history for ' +
+  body.innerHTML = '<div class="sa-empty"><span class="mini-spinner"></span>Loading seeder history for ' +
     rows.length + (rows.length === 1 ? ' torrent' : ' torrents') + '…</div>';
   let res;
   try {
     res = await src.seriesFor(rows.map(r => r.btih), from, to, rows);
   } catch (e) {
     console.error('seeder history', e);
-    if (mine === seedTicket) panel.innerHTML = '<div class="sa-empty sa-failed">Couldn’t load seeder history: ' + esc(String(e.message || e)) + '</div>';
+    if (mine === seedTicket) body.innerHTML = '<div class="sa-empty sa-failed">Couldn’t load seeder history: ' + esc(String(e.message || e)) + '</div>';
     return;
   }
   if (mine !== seedTicket) return;  // the list or range changed meanwhile
-  lineChart(panel, {
-    title: 'Seeders over time',
+  lineChart(body, {
     domain: [from, to],
     bucketMs: res.bucket,
     series: rows.map((r, i) => ({ key: r.btih, label: r.name, color: color(r, i), points: res.series.get(r.btih) || [] })),
   });
 }
+
+/* The Seeders over time panel collapses to its title bar; remembered in this browser. */
+let seedCollapsed = false;
+try { seedCollapsed = localStorage.getItem('ator.seedHistoryHidden') === '1'; } catch (e) { /* private mode */ }
+function applySeedCollapsed() {
+  document.getElementById('seed-history-body').hidden = seedCollapsed;
+  const btn = document.getElementById('seed-toggle');
+  btn.textContent = seedCollapsed ? 'Show' : 'Hide';
+  btn.setAttribute('aria-expanded', String(!seedCollapsed));
+}
+function toggleSeedHistory() {
+  seedCollapsed = !seedCollapsed;
+  try { localStorage.setItem('ator.seedHistoryHidden', seedCollapsed ? '1' : '0'); } catch (e) { /* private mode */ }
+  applySeedCollapsed();
+  seedKey = '';
+  if (!seedCollapsed) showSeedHistory();
+}
+applySeedCollapsed();

@@ -2,7 +2,7 @@
  * (up to 8, one hue each) on a shared time axis.
  *
  * lineChart(el, {
- *   title,
+ *   title,                      // optional
  *   series: [{ key, label, color, points: [{ t: ms, v: number }] }],
  *   domain: [fromMs, toMs],
  *   fmt: n => string,           // value formatter (default: rounded number)
@@ -63,8 +63,7 @@
     const { title, series, domain: [t0, t1] } = opts;
     const fmt = opts.fmt || (n => (Math.round(n * 10) / 10).toLocaleString());
     root.textContent = '';
-    const head = el('div', 'sa-head', root);
-    el('div', 'sa-title', head, title);
+    if (title) el('div', 'sa-title', el('div', 'sa-head', root), title);  // optional: the host may title it
     const legend = el('div', 'sa-legend lc-legend', root);
     for (const s of series) {
       const item = el('span', 'sa-legend-item', legend);
