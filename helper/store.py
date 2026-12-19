@@ -28,8 +28,11 @@ Per-torrent files are sorted by (tid, time) so one torrent's history is a
 small contiguous range.
 """
 
+import csv
 import hashlib
 import json
+import os
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -72,8 +75,10 @@ def parse_ts(s):
 
 
 class Store:
-    def __init__(self, path=":memory:"):
-        self.con = duckdb.connect(str(path))
+    def __init__(self, path=":memory:", memory_limit=None, threads=None):
+        # On a small box, cap DuckDB rather than let it size itself to the machine.
+        config = {k: v for k, v in (("memory_limit", memory_limit), ("threads", threads)) if v}
+        self.con = duckdb.connect(str(path), config=config)
         self.con.execute(SCHEMA)
 
     # -- writing -------------------------------------------------------------
@@ -104,9 +109,24 @@ class Store:
         snap = json.loads(Path(snapshot_path).read_text())
         ts = parse_ts(snap["stats"]["scrape_time"])
         c = self.con
-        c.execute("""create or replace temp table snap as
-            select * from (select unnest(rows, recursive := true)
-                           from read_json(?, maximum_object_size = 1000000000))""", [str(snapshot_path)])
+        # The snapshot is one large JSON value; DuckDB's read_json would reserve
+        # memory for its declared maximum size. Python parses it and hands over
+        # just the columns needed, as CSV.
+        cols = ["btih", "name", "source", "group", "data_size_gb", "is_metadata",
+                "live_seeders", "live_leechers", "live_completed"]
+        fd, tmp = tempfile.mkstemp(suffix=".csv")
+        try:
+            with os.fdopen(fd, "w", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(cols)
+                for r in snap["rows"]:
+                    w.writerow([("true" if r.get(k) else "false") if k == "is_metadata" else r.get(k) for k in cols])
+            c.execute("""create or replace temp table snap as select * from read_csv(?, header = true, columns = {
+                'btih': 'VARCHAR', 'name': 'VARCHAR', 'source': 'VARCHAR', 'group': 'VARCHAR',
+                'data_size_gb': 'DOUBLE', 'is_metadata': 'BOOLEAN', 'live_seeders': 'INTEGER',
+                'live_leechers': 'INTEGER', 'live_completed': 'INTEGER'})""", [tmp])
+        finally:
+            os.unlink(tmp)
         c.execute("""insert into torrents
             select nextval('tid_seq'), btih, name, source, "group", data_size_gb, is_metadata
             from snap where btih not in (select btih from torrents)""")
