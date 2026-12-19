@@ -33,10 +33,10 @@ function filtersFromUrl() {
   applyTab();
   document.getElementById('f-autorefresh').checked = q.get('ar') !== '0';
   plotSel.clear();
-  for (const id of (q.get('plot') || '').split(',').filter(Boolean)) {
-    const r = allRows.find(x => x.btih.startsWith(id));
-    if (r && plotSel.size < MAX_LINES) plotSel.set(r.btih, freeSlot());
-  }
+  (q.get('plot') || '').split(',').slice(0, MAX_LINES).forEach((id, slot) => {
+    const r = id && allRows.find(x => x.btih.startsWith(id));
+    if (r && !plotSel.has(r.btih)) plotSel.set(r.btih, slot);
+  });
 }
 // Banks of status checkboxes (Transitions tab). In the URL: absent = all on,
 // otherwise the ones that are on, comma separated ('none' when none are).
@@ -60,7 +60,11 @@ function filtersToUrl() {
   changes.new = bankToUrl('f-new');
   changes.tr = null;
   changes.ar = document.getElementById('f-autorefresh').checked ? null : '0';
-  changes.plot = [...plotSel.keys()].map(b => b.slice(0, PLOT_ID_LEN)).join(',');
+  // Each pick at its color slot's position (empty for a free slot), so a shared
+  // link reproduces the colors too: plot=aa23af87ef,,272244372f
+  const slots = [];
+  for (const [b, i] of plotSel) slots[i] = b.slice(0, PLOT_ID_LEN);
+  changes.plot = Array.from(slots, x => x || '').join(',');
   setUrlParams(changes);
 }
 const PAGE = 300;
@@ -738,8 +742,9 @@ const MAX_LINES = SERIES_COLORS.length;
 let seedTimer = null, seedKey = '', seedTicket = 0;
 
 /* With more than 8 rows, a Plot column lets readers pick up to 8 to chart.
-   Each pick keeps its color slot while checked; picks live in the URL as
-   btih prefixes. */
+   Each pick keeps its color slot while checked. Picks live in the URL as
+   info-hash prefixes (stable whatever the sort, filters or data), each at its
+   color slot's position. */
 const plotSel = new Map();   // btih -> color slot
 const PLOT_ID_LEN = 10;
 const plotColumn = () => filtered.length > MAX_LINES;

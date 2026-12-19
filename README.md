@@ -6,7 +6,9 @@ A browser for the history of the torrent swarm that holds Anna's Archive.
 
 This is a fork of [Project-ELYX/ATor](https://github.com/Project-ELYX/ATor).
 Their [dashboard](https://Project-ELYX.github.io/ATor/) has much more to offer.
-This one just focuses on visualizing the health of the swarm over time (or during particular time intervals).
+
+This one only focuses on visualizing the health of the swarm over time (or during particular time intervals).
+It's very Grafana-inspired.
 
 ## Where the data comes from
 
