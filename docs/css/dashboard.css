@@ -1,11 +1,10 @@
-/* Header: title across the top; the two charts stacked on the left (sharing
-   one time axis); "how to help" on the right, collapsible to a slim tab. */
+/* Header: title, then the two charts stacked (sharing one time axis). */
 .header-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(240px, 320px);
+  grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
-    "title title"
-    "stats help";
+    "title"
+    "stats";
   gap: 10px;
   margin-bottom: 8px;
   align-items: start;
@@ -15,10 +14,10 @@
 .header h1 span { color: var(--red); }
 .subtitle { color: var(--text2); font-size: 13px; margin-bottom: 2px; }
 .scrape-time { color: var(--text); font-size: 15px; }
+.more-info { color: var(--text2); font-size: 13px; margin-top: 4px; }
 
 /* Stats */
 .stats-wrap { grid-area: stats; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-self: start; min-width: 0; }
-.header-row.help-collapsed { grid-template-columns: minmax(0, 1fr) auto; }
 .range-bar { grid-column: 1 / -1; justify-self: end; display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .range-bar[hidden] { display: none; }
 .range-bar button { background: var(--bg2); color: var(--text2); border: none; border-left: 1px solid var(--border); padding: 4px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
@@ -66,27 +65,6 @@
 .stats-section { display: flex; flex-direction: column; gap: 4px; }
 .stats-label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text2); font-weight: 600; text-align: center; }
 
-/* Bulk Seed Generator */
-.bulk-gen { grid-area: seedgen; justify-self: start; }
-.bulk-gen-inner { background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 5px 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.bulk-top { flex: 0 1 auto; min-width: 180px; }
-.bulk-title { font-size: 15px; font-weight: 700; color: var(--text); }
-.bulk-desc { color: var(--text2); font-size: 11px; line-height: 1.4; margin-top: 2px; }
-.bulk-inputs { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.bulk-inputs select { background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 5px 8px; border-radius: 6px; font-size: 12px; }
-.bulk-space-row { display: flex; gap: 3px; }
-.bulk-space-row input { width: 90px; background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 5px 8px; border-radius: 6px; font-size: 12px; }
-.bulk-space-row select { background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 5px 8px; border-radius: 6px; font-size: 12px; }
-.bulk-result { grid-area: result; justify-self: start; display: flex; }
-.bulk-result-inner { background: var(--bg2); border: 1px solid var(--blue); border-radius: 8px; padding: 8px 14px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.bulk-stats-row { display: flex; gap: 4px; flex-wrap: wrap; }
-.bulk-stats-row .stat-card { padding: 4px 8px; min-width: 55px; }
-.bulk-stats-row .stat-card .num { font-size: 15px; }
-.bulk-stats-row .stat-card .lbl { font-size: 10px; }
-.bulk-actions { display: flex; gap: 6px; }
-.bulk-skip-dead { font-size: 11px; color: var(--text2); display: flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
-.bulk-skip-dead input { cursor: pointer; }
-.table-wrap.bulk-filtered { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
 
 /* Count line */
 .count-line { color: var(--text2); font-size: 12px; margin-bottom: 6px; }
@@ -122,19 +100,6 @@ tr.danger-healthy { border-left: 3px solid var(--green); }
 .mag:hover { background: var(--bg3); }
 .mag.ok { color: var(--green); border-color: var(--green); }
 
-/* How to help */
-.help-box { grid-area: help; align-self: start; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; font-size: 12px; line-height: 1.6; }
-.help-box[hidden] { display: none; }
-.help-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
-.help-box h3 { font-size: 14px; color: var(--text); }
-.help-box ol { padding-left: 20px; }
-.help-box li { margin-bottom: 4px; }
-.help-hide { background: none; border: none; color: var(--text2); font-size: 12px; cursor: pointer; white-space: nowrap; padding: 0; }
-.help-hide:hover { color: var(--text); }
-.help-show { grid-area: help; align-self: start; writing-mode: vertical-rl; background: var(--bg2); border: 1px solid var(--border);
-  border-radius: 8px; color: var(--text2); font-size: 12px; font-weight: 600; padding: 12px 6px; cursor: pointer; }
-.help-show:hover { color: var(--text); }
-.help-show[hidden] { display: none; }
 
 /* States / Transitions tabs */
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 6px 0 10px; }
@@ -143,23 +108,10 @@ tr.danger-healthy { border-left: 3px solid var(--green); }
 .tabs button:hover { color: var(--text); }
 .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--blue); }
 .tabs button:disabled { color: var(--text2); opacity: 0.6; cursor: not-allowed; font-weight: 500; }
-.states-only { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; align-items: flex-start; }
-.states-only[hidden] { display: none; }
-.help-box code { background: var(--bg3); padding: 1px 5px; border-radius: 3px; font-size: 10px; }
 
 /* Responsive */
 @media (max-width: 768px) {
-  .header-row, .header-row.help-collapsed { grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "stats" "help"; }
-  .help-show { writing-mode: horizontal-tb; justify-self: start; padding: 6px 12px; }
   .stats-grid { width: 100%; }
-  .bulk-gen-inner { flex-direction: column; align-items: stretch; }
-  .bulk-inputs { flex-direction: column; }
-  .bulk-inputs select, .bulk-inputs .btn { width: 100%; }
-  .bulk-space-row { width: 100%; }
-  .bulk-space-row input { flex: 1; }
-  .bulk-result-inner { flex-direction: column; }
-  .bulk-actions { flex-direction: column; }
-  .bulk-actions .btn { width: 100%; }
 }
 
 /* "Transitions only" filter */

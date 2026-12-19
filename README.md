@@ -1,9 +1,9 @@
-# ATor — AA Torrent Swarm Triage (live-data fork)
+# ATor — Torrent Swarm Browser (a fork of AA Torrent Swarm Triage)
 
-> **This is a fork of [Project-ELYX/ATor](https://github.com/Project-ELYX/ATor).** The dashboard, scraper and indexer are theirs. This fork adds one thing: the swarm data refreshes about every **15 minutes** instead of every 6 hours. A seedbox scrapes the tracker and publishes the result to Cloudflare R2, and the dashboard reads it from there. If that source is unavailable, the dashboard falls back to upstream's 6-hourly data. See [Live data](#live-data-what-this-fork-adds) below.
+> **This is a fork of [Project-ELYX/ATor](https://github.com/Project-ELYX/ATor), and a supplement to it rather than a replacement.** The scraper, ranking and indexer are theirs, and their dashboard is the place to start: it has the seed generator, book search and trends. This fork adds a **Torrent Swarm Browser**: swarm data every ~15 minutes from a seedbox (instead of every 6 hours), its history kept per torrent, zoomable charts over it, and a Transitions view of which torrents changed status in any time window. See [Live data](#live-data-what-this-fork-adds) below.
 
-**Live dashboard (this fork):** [https://matrixmanatyrservice.github.io/ATor/](https://matrixmanatyrservice.github.io/ATor/)
-**Original dashboard:** [https://Project-ELYX.github.io/ATor/](https://Project-ELYX.github.io/ATor/)
+**Original dashboard (start here):** [https://Project-ELYX.github.io/ATor/](https://Project-ELYX.github.io/ATor/)
+**Torrent Swarm Browser (this fork):** [https://matrixmanatyrservice.github.io/ATor/](https://matrixmanatyrservice.github.io/ATor/)
 
 Anna's Archive was taken down on December 16, 2026 by enforcement action. This tool tracks the health of the torrent swarm that holds the archive's data — 25,386 torrents spanning 167 million files.
 
@@ -18,7 +18,7 @@ ATor/
 ├── scrape_swarm.py          # UDP tracker scraper (zero dependencies)            [upstream]
 ├── generate_json.py         # converts scrape CSV → dashboard JSON               [upstream]
 ├── .github/workflows/       # upstream's 6-hourly auto-scrape via GitHub Actions [upstream]
-├── docs/                    # the dashboard, search and trends pages (GitHub Pages)
+├── docs/                    # the Torrent Swarm Browser page (GitHub Pages)       [fork]
 │   └── js/shared.js         # data sources: live R2 bucket first, then upstream's data branch
 ├── indexer/                 # book search index builder                         [upstream]
 │   ├── build_index.py
@@ -29,7 +29,9 @@ ATor/
 
 ### Dashboard — the web view
 
-Browse all torrents filtered by danger level, source library, and size. Copy magnet links with one click. Bulk Seed Generator picks the most endangered torrents that fit your available disk space. No install required — just open the page.
+Upstream's [dashboard](https://Project-ELYX.github.io/ATor/) lets you browse all torrents by danger level, source and size, copy magnet links, pick torrents with its seed generator, search for books, and follow trends.
+
+This fork's page, the **Torrent Swarm Browser**, covers what that doesn't: two stacked charts of the swarm by status (torrent count and TB) over time, zoomable by range buttons or by dragging; a **States** table of every torrent now; and a **Transitions** table of the torrents whose status changed during the chosen window, filterable by old and new status. Every view, filter and zoom is in the URL, so it can be linked, and the page refreshes itself as new data arrives.
 
 ### Auto-scrape — GitHub Actions (upstream) and the seedbox (this fork)
 
@@ -77,7 +79,7 @@ sqlite3 anna_index.db "SELECT * FROM records_fts WHERE records_fts MATCH 'neuros
 
 ## How to help seed
 
-1. Open the [dashboard](https://matrixmanatyrservice.github.io/ATor/)
+1. Open the [dashboard](https://Project-ELYX.github.io/ATor/)
 2. Filter by "Dead" or "Critical"
 3. Find a torrent that fits your available disk space
 4. Click "copy" to grab the magnet link
@@ -95,7 +97,7 @@ dashboard:              R2 public URL  →  fallback: upstream data branch (6-ho
 - `helper/live.py` runs upstream's own `scrape_swarm.py` and `generate_json.py` unchanged, so the ranking is identical to upstream's. It doesn't publish a scrape that covered fewer than 90% of torrents, so a bad run never replaces good data.
 - Visitors read a static file from R2. They never contact the seedbox, so traffic doesn't cause extra scrapes or reveal the box's address.
 - Each cycle also updates a history store (`helper/store.py`, a DuckDB file on the seedbox) and publishes it as Parquet: per-torrent and per-status, **hourly for the last 7 days, 6-hourly for the last 90, and daily for everything**. The dashboard's charts query these files in the browser with DuckDB-WASM, reading only the byte ranges they need; each zoom level is a different query, which is also what per-torrent drill-downs will use.
-- The trends page reads `history.jsonl` from the same bucket. It was seeded with upstream's history, so the charts continue from where upstream's left off.
+- `history.jsonl` (one stats line per scrape) is still published too; the page falls back to it if DuckDB or the Parquet files can't be loaded. It was seeded with upstream's history, so the charts continue from where upstream's left off.
 
 ### Running it yourself
 

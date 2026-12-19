@@ -91,15 +91,11 @@ function showAsOf(isoStr, sourceLabel) {
   asOfTimer = setInterval(paint, 60000);
 }
 
-function injectNav(activePage) {
-  const depth = { dashboard: './', search: '../', trends: '../' }[activePage] || './';
+function injectNav() {
   const nav = document.createElement('nav');
   nav.className = 'site-nav';
   nav.innerHTML =
     '<span class="nav-brand"><span style="color:var(--red)">&#9760;</span> ATor</span>' +
-    '<a href="' + depth + '"' + (activePage === 'dashboard' ? ' class="active"' : '') + '><span class="icon icon-gauge"></span> Dashboard</a>' +
-    '<a href="' + depth + 'search/"' + (activePage === 'search' ? ' class="active"' : '') + '><span class="icon icon-book-search"></span> Book Search</a>' +
-    '<a href="' + depth + 'trends/"' + (activePage === 'trends' ? ' class="active"' : '') + '><span class="icon icon-trending-up"></span> Trends</a>' +
     '<span id="as-of" class="as-of" hidden></span>';
   document.body.prepend(nav);
 }

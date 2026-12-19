@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ATor — Torrent Swarm Triage</title>
+<title>ATor — Torrent Swarm Browser</title>
 <link rel="stylesheet" href="css/shared.css">
 <link rel="stylesheet" href="css/dashboard.css">
 </head>
@@ -15,9 +15,10 @@
 <div class="container">
   <div class="header-row">
     <div class="header">
-      <h1><span>&#9760;</span> Torrent Swarm Triage</h1>
+      <h1><span>&#9760;</span> Torrent Swarm Browser</h1>
       <div class="subtitle">Live health dashboard for Anna's Archive torrent swarm.</div>
       <div class="scrape-time">Last Scrape: <span id="h-time">loading&hellip;</span> ago &middot; <span id="h-total">&mdash;</span> torrents</div>
+      <div class="more-info">For more info visit <a href="https://project-elyx.github.io/ATor/">project-elyx.github.io/ATor</a></div>
     </div>
     <div class="stats-wrap">
       <div class="range-controls">
@@ -33,70 +34,11 @@
       <div class="trend-chart" id="chart-torrents"><div class="sa-empty">Loading trend&hellip;</div></div>
       <div class="trend-chart" id="chart-tb"><div class="sa-empty">Loading trend&hellip;</div></div>
     </div>
-    <button type="button" class="help-show" id="help-show" onclick="setHelpCollapsed(false)" hidden
-            title="Show how to help">How to help &#9666;</button>
-    <div class="help-box" id="help-box">
-      <div class="help-head">
-        <h3>How to help save the archive</h3>
-        <button type="button" class="help-hide" onclick="setHelpCollapsed(true)" title="Hide this panel">Hide &#9656;</button>
-      </div>
-      <ol>
-        <li>Find a torrent below marked <span class="badge badge-dead">dead</span> or <span class="badge badge-critical">critical</span> that fits your available disk space</li>
-        <li>Click <strong>copy</strong> to grab its magnet link</li>
-        <li>Paste the magnet link into your torrent client (qBittorrent, Transmission, Deluge, etc.)</li>
-        <li>Keep seeding. Every seeder matters</li>
-      </ol>
-      <p style="margin-top:8px;color:var(--text2)">Swarm data refreshes automatically about every 15 minutes; the badge at the top right shows when it was last scraped. Code: <a href="https://github.com/MatrixManAtYrService/ATor">this fork</a> of <a href="https://github.com/Project-ELYX/ATor">Project-ELYX/ATor</a>.</p>
-    </div>
   </div>
 
   <div class="tabs" role="tablist" aria-label="Table view">
     <button type="button" role="tab" id="tab-states" aria-selected="true" onclick="setTab('states')">States</button>
     <button type="button" role="tab" id="tab-transitions" aria-selected="false" onclick="setTab('transitions')" disabled>Transitions (select a time interval)</button>
-  </div>
-
-  <div class="states-only" id="states-only">
-    <div class="bulk-gen" id="bulk-gen">
-      <div class="bulk-gen-inner">
-        <div class="bulk-top">
-          <div class="bulk-title"><span class="icon icon-zap"></span> Seed Generator</div>
-          <p class="bulk-desc">How much space can you give? We'll pick the most critical torrents that fit.</p>
-        </div>
-        <div class="bulk-inputs">
-          <div class="bulk-space-row">
-            <input type="number" id="bulk-space" placeholder="e.g. 500" min="0" step="any">
-            <select id="bulk-unit">
-              <option value="gb">GB</option>
-              <option value="tb">TB</option>
-            </select>
-          </div>
-          <select id="bulk-strategy">
-            <option value="mixed-rescue">Mixed rescue (recommended)</option>
-            <option value="danger-first">Most endangered first</option>
-            <option value="anna-formula">Anna's seeding formula</option>
-            <option value="smallest-first">Smallest first (seed more files)</option>
-            <option value="biggest-impact">Biggest rescue first</option>
-          </select>
-          <label class="bulk-skip-dead"><input type="checkbox" id="bulk-skip-dead"> Skip dead</label>
-          <button class="btn btn-primary" id="bulk-gen-btn" onclick="generateBulk()">Generate</button>
-          <button class="btn btn-sm" id="bulk-clear-btn" onclick="clearBulk()" style="display:none">&#10005; Clear</button>
-        </div>
-      </div>
-    </div>
-    <div class="bulk-result" id="bulk-result" style="display:none">
-      <div class="bulk-result-inner">
-        <div class="bulk-stats-row">
-          <div class="stat-card"><div class="num" id="bulk-count">&mdash;</div><div class="lbl">Torrents</div></div>
-          <div class="stat-card"><div class="num" id="bulk-size">&mdash;</div><div class="lbl">Size</div></div>
-          <div class="stat-card dead"><div class="num" id="bulk-dead">&mdash;</div><div class="lbl">Dead</div></div>
-          <div class="stat-card critical"><div class="num" id="bulk-crit">&mdash;</div><div class="lbl">Critical</div></div>
-        </div>
-        <div class="bulk-actions">
-          <button class="btn btn-primary btn-sm" onclick="downloadBulkMagnets()"><span class="icon icon-sm icon-download"></span> Download</button>
-          <button class="btn btn-sm" onclick="copyBulkMagnets()"><span class="icon icon-sm icon-heart-plus"></span> Copy All</button>
-        </div>
-      </div>
-    </div>
   </div>
 
   <div class="controls" id="transitions-controls" hidden>
@@ -183,7 +125,7 @@
   <div class="footer">
     <strong>ATor:</strong> Helping to preserve humanity's library, one torrent at a time.<br>
     Seeding formula: <code>(seeders + 0.1 &times; leechers) &times; size_fraction + random(0, 2)</code> from Anna's Archive torrent page.<br>
-    Tool: <a href="https://github.com/Project-ELYX/ATor">github.com/Project-ELYX/ATor</a> &middot; Data: Anna's Archive combined torrent catalog (Dec 10 2026 baseline), rolling updates.
+    A supplementary view built on <a href="https://github.com/Project-ELYX/ATor">Project-ELYX/ATor</a> (<a href="https://github.com/MatrixManAtYrService/ATor">this fork's source</a>) &middot; Data: Anna's Archive combined torrent catalog (Dec 10 2026 baseline), rolling updates.
   </div>
 </div>
 

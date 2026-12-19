@@ -59,7 +59,6 @@ function filtersToUrl() {
 }
 const PAGE = 300;
 let shown = 0;
-let bulkSelected = [];
 
 function prepRows(rows) {
   return rows.map(r => {
@@ -267,143 +266,6 @@ function exportCSV() {
     c += cols.map(k => { let v = r[k]; return typeof v === 'string' && (v.includes(',') || v.includes('"')) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',') + '\n';
   });
   dl('anna_triage.csv', c, 'text/csv');
-}
-
-/* Bulk Seed Generator */
-function generateBulk() {
-  const spaceVal = parseFloat(document.getElementById('bulk-space').value);
-  if (!spaceVal || spaceVal <= 0) { alert('Enter your available space'); return; }
-  const unit = document.getElementById('bulk-unit').value;
-  const budgetGB = unit === 'tb' ? spaceVal * 1024 : spaceVal;
-  const strategy = document.getElementById('bulk-strategy').value;
-  const skipDead = document.getElementById('bulk-skip-dead').checked;
-
-  if (bulkSelected.length) { render(); }
-  let candidates = filtered.filter(r => r.magnet && r.data_size_gb > 0);
-  if (skipDead) candidates = candidates.filter(r => r.danger !== 'dead');
-
-  const dOrder = { dead: 0, critical: 1, endangered: 2, healthy: 3, unknown: 4 };
-  var sBonus = { 'supply-limited': -2, stable: 0, fragment: 5, gone: 10 };
-  var jitter = function () { return (Math.random() - 0.5) * 3; };
-
-  if (strategy === 'mixed-rescue') {
-    const buckets = { dead: [], critical: [], endangered: [], healthy: [] };
-    candidates.forEach(r => { if (buckets[r.danger]) buckets[r.danger].push(r); });
-    Object.values(buckets).forEach(b => b.sort((a, b) =>
-      (a.live_seeders + (sBonus[a.swarm_state] || 0)) - (b.live_seeders + (sBonus[b.swarm_state] || 0)) + jitter()
-    ));
-    const order = skipDead ? ['critical', 'endangered', 'healthy'] : ['critical', 'endangered', 'dead'];
-    const indices = { dead: 0, critical: 0, endangered: 0, healthy: 0 };
-    bulkSelected = [];
-    let usedGB = 0, stuck = 0;
-    while (stuck < order.length) {
-      stuck = 0;
-      for (const level of order) {
-        const bucket = buckets[level];
-        let added = false;
-        while (indices[level] < bucket.length) {
-          const r = bucket[indices[level]];
-          indices[level]++;
-          if (usedGB + r.data_size_gb <= budgetGB) {
-            bulkSelected.push(r);
-            usedGB += r.data_size_gb;
-            added = true;
-            break;
-          }
-        }
-        if (!added) stuck++;
-      }
-    }
-  } else {
-    switch (strategy) {
-      case 'danger-first':
-        candidates.sort((a, b) => {
-          const da = dOrder[a.danger] ?? 4, db = dOrder[b.danger] ?? 4;
-          if (da !== db) return da - db;
-          return (a.live_seeders + (sBonus[a.swarm_state] || 0)) - (b.live_seeders + (sBonus[b.swarm_state] || 0)) + jitter();
-        });
-        break;
-      case 'anna-formula':
-        candidates.sort((a, b) => {
-          var sa = (sBonus[a.swarm_state] || 0), sb = (sBonus[b.swarm_state] || 0);
-          if (sa !== sb) return sa - sb;
-          var va = a.anna_score >= 0 ? a.anna_score : 1e9;
-          var vb = b.anna_score >= 0 ? b.anna_score : 1e9;
-          return va - vb + jitter();
-        });
-        break;
-      case 'smallest-first':
-        candidates.sort((a, b) => {
-          var sa = (sBonus[a.swarm_state] || 0), sb = (sBonus[b.swarm_state] || 0);
-          if (sa !== sb) return sa - sb;
-          return a.data_size_gb - b.data_size_gb + jitter() * 0.5;
-        });
-        break;
-      case 'biggest-impact':
-        candidates.sort((a, b) => {
-          var sa = (sBonus[a.swarm_state] || 0), sb = (sBonus[b.swarm_state] || 0);
-          if (sa !== sb) return sa - sb;
-          const da = dOrder[a.danger] ?? 4, db = dOrder[b.danger] ?? 4;
-          if (da !== db) return da - db;
-          return b.data_size_gb - a.data_size_gb + jitter();
-        });
-        break;
-    }
-    bulkSelected = [];
-    let usedGB = 0;
-    for (const r of candidates) {
-      if (usedGB + r.data_size_gb > budgetGB) continue;
-      bulkSelected.push(r);
-      usedGB += r.data_size_gb;
-    }
-  }
-
-  const totalGB = bulkSelected.reduce((s, r) => s + r.data_size_gb, 0);
-  const counts = { dead: 0, critical: 0, endangered: 0, healthy: 0 };
-  bulkSelected.forEach(r => { if (counts[r.danger] !== undefined) counts[r.danger]++; });
-
-  document.getElementById('bulk-count').textContent = bulkSelected.length.toLocaleString();
-  document.getElementById('bulk-size').textContent = totalGB >= 1024 ? (totalGB / 1024).toFixed(1) + ' TB' : totalGB.toFixed(1) + ' GB';
-  document.getElementById('bulk-dead').textContent = counts.dead.toLocaleString();
-  document.getElementById('bulk-crit').textContent = counts.critical.toLocaleString();
-  document.getElementById('bulk-result').style.display = '';
-  document.getElementById('bulk-clear-btn').style.display = '';
-  document.getElementById('bulk-gen-btn').textContent = '\u21BB Reroll';
-
-  const selectedBtihs = new Set(bulkSelected.map(r => r.btih));
-  filtered = filtered.filter(r => selectedBtihs.has(r.btih));
-  document.getElementById('count-line').textContent =
-    'Showing ' + filtered.length.toLocaleString() + ' selected of ' + allRows.length.toLocaleString() + ' torrents (seed generator active)';
-  document.getElementById('table-wrap').classList.add('bulk-filtered');
-  shown = 0;
-  document.getElementById('tbody').innerHTML = '';
-  renderPage();
-}
-
-function clearBulk() {
-  bulkSelected = [];
-  document.getElementById('bulk-result').style.display = 'none';
-  document.getElementById('bulk-clear-btn').style.display = 'none';
-  document.getElementById('bulk-gen-btn').textContent = 'Generate';
-  document.getElementById('table-wrap').classList.remove('bulk-filtered');
-  render();
-}
-
-function downloadBulkMagnets() {
-  if (!bulkSelected.length) return;
-  const content = bulkSelected.map(r => '# ' + r.name + ' (' + r.data_size_gb + ' GB, ' + r.danger + ')\n' + r.magnet).join('\n\n');
-  dl('ator_seed_pack.txt', content, 'text/plain');
-}
-
-function copyBulkMagnets() {
-  if (!bulkSelected.length) return;
-  const magnets = bulkSelected.map(r => r.magnet).join('\n');
-  navigator.clipboard.writeText(magnets).then(() => {
-    const btn = document.querySelector('.bulk-actions .btn:nth-child(2)');
-    const orig = btn.textContent;
-    btn.textContent = '\u2713 Copied!';
-    setTimeout(() => btn.textContent = orig, 2000);
-  });
 }
 
 document.querySelector('.table-wrap').addEventListener('scroll', function () {
@@ -721,12 +583,10 @@ document.addEventListener('visibilitychange', () => {
   if (Date.now() > new Date(currentStats.scrape_time).getTime() + SCRAPE_EVERY + 6e4) refreshData();
 });
 
-/* States | Transitions tabs. The seed generator belongs to States; switching
-   away clears any generated selection so the tables don't mix. */
+/* States | Transitions tabs, each with its own filter bar. */
 function applyTab() {
   for (const name of ['states', 'transitions'])
     document.getElementById('tab-' + name).setAttribute('aria-selected', String(name === currentTab));
-  document.getElementById('states-only').hidden = currentTab !== 'states';
   document.getElementById('states-controls').hidden = currentTab !== 'states';
   document.getElementById('transitions-controls').hidden = currentTab !== 'transitions';
 }
@@ -739,18 +599,8 @@ function setTab(name) {
   }
   currentTab = name;
   applyTab();
-  if (bulkSelected.length) clearBulk();
   onTransitionsToggle();
 }
-
-/* "How to help" collapses to a slim tab; remembered in this browser. */
-function setHelpCollapsed(collapsed) {
-  document.getElementById('help-box').hidden = collapsed;
-  document.getElementById('help-show').hidden = !collapsed;
-  document.querySelector('.header-row').classList.toggle('help-collapsed', collapsed);
-  try { localStorage.setItem('ator.helpCollapsed', collapsed ? '1' : '0'); } catch (e) { /* private mode */ }
-}
-try { if (localStorage.getItem('ator.helpCollapsed') === '1') setHelpCollapsed(true); } catch (e) { /* private mode */ }
 
 /* On the Transitions tab, clicking a row opens States with filters drawn from
    that torrent: its name up to the first digit (the collection's prefix, e.g.
