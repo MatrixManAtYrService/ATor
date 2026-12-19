@@ -17,7 +17,7 @@ function setUrlParams(changes) {
 }
 // URL key -> filter control
 const FILTER_KEYS = { q: 'f-search', danger: 'f-danger', source: 'f-source', type: 'f-type',
-  min: 'f-min', max: 'f-max', smin: 'f-anna-min', smax: 'f-anna-max' };
+  min: 'f-min', max: 'f-max' };
 function filtersFromUrl() {
   const q = urlParams();
   for (const [k, id] of Object.entries(FILTER_KEYS)) document.getElementById(id).value = q.get(k) || '';
@@ -133,10 +133,6 @@ function render() {
   const type = document.getElementById('f-type').value;
   const minGB = parseFloat(document.getElementById('f-min').value) || 0;
   const maxGB = parseFloat(document.getElementById('f-max').value) || Infinity;
-  const annaMin = parseFloat(document.getElementById('f-anna-min').value);
-  const annaMax = parseFloat(document.getElementById('f-anna-max').value);
-  const hasAnnaMin = !isNaN(annaMin);
-  const hasAnnaMax = !isNaN(annaMax);
   const search = document.getElementById('f-search').value.toLowerCase();
 
   const tr = transitionsActive();
@@ -159,8 +155,6 @@ function render() {
     if (type === 'content' && r.is_metadata) return false;
     if (type === 'metadata' && !r.is_metadata) return false;
     if (r.data_size_gb < minGB || r.data_size_gb > maxGB) return false;
-    if (hasAnnaMin && (r.anna_score < 0 || r.anna_score < annaMin)) return false;
-    if (hasAnnaMax && (r.anna_score < 0 || r.anna_score > annaMax)) return false;
     if (search && !r.name.toLowerCase().includes(search)) return false;
     return true;
   });
@@ -1004,7 +998,6 @@ document.getElementById('tbody').addEventListener('click', e => {
   document.getElementById('f-type').value = r.is_metadata ? 'metadata' : 'content';
   document.getElementById('f-min').value = r.data_size_gb;
   document.getElementById('f-max').value = r.data_size_gb;
-  for (const id of ['f-anna-min', 'f-anna-max']) document.getElementById(id).value = '';
   setTab('states');
   jumpFilled = true;
   document.querySelector('.tabs').scrollIntoView({ block: 'start', behavior: 'smooth' });
