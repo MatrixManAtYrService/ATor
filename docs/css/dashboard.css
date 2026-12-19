@@ -180,6 +180,8 @@ th.plot-col[hidden] { display: none; }
 .sa-legend-rows { flex-direction: column; align-items: flex-start; }
 .sa-legend-hidden > :not(.legend-hide) { opacity: 0.45; }
 .legend-hide { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; color: var(--text2); cursor: pointer; }
+#cohort-controls { align-items: flex-start; }
+#cohort-controls .btn { flex: none; }
 .cohort-bank { display: flex; flex-wrap: wrap; row-gap: 6px; flex: 1; min-width: 0; }
 .cohort-chip { display: inline-flex; align-items: center; gap: 5px; color: var(--text); background: var(--bg3); white-space: nowrap; }
 .chip .cohort-chip { border-color: var(--border); }

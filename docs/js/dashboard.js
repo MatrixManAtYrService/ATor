@@ -428,6 +428,12 @@ function buildCohortPicker() {
   setBank('f-cohort', was);
 }
 
+// Uncheck every cohort, so one or two can be picked from scratch.
+function clearCohorts() {
+  for (const b of bankBoxes('f-cohort')) b.checked = false;
+  render();
+}
+
 // By Last Seen swaps the Transitions tab's status pickers for the cohort picker
 // (shown on both tabs).
 function applyListPickers() {
