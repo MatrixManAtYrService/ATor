@@ -1277,9 +1277,9 @@ async function renderReport() {
       '<span><strong>' + tot(leftInc, 'n').toLocaleString() + '</strong> no longer incomplete (' + tbFmt(tot(leftInc, 'tb')) + ' TB)</span>' +
     '</div>' +
     '<table class="hr-matrix"><thead><tr><th class="hr-corner">from ↓ &nbsp; to →</th>' +
-    order.map(t => '<th><span class="badge badge-' + t + '">' + reportLabel(t) + '</span></th>').join('') + '</tr></thead><tbody>';
+    order.map(t => '<th><span class="badge badge-' + t + '" title="' + esc(statusLabel(t)) + '">' + reportLabel(t) + '</span></th>').join('') + '</tr></thead><tbody>';
   for (const f of order) {
-    h += '<tr><th><span class="badge badge-' + f + '">' + reportLabel(f) + '</span></th>';
+    h += '<tr><th><span class="badge badge-' + f + '" title="' + esc(statusLabel(f)) + '">' + reportLabel(f) + '</span></th>';
     for (const t of order) {
       const c = m[f][t];
       if (f === t) { h += '<td class="hr-same" title="Stayed ' + statusLabel(f) + '">' + c.n.toLocaleString() + '</td>'; continue; }

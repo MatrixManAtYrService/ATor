@@ -79,7 +79,9 @@
 .count-line { color: var(--text2); font-size: 12px; margin-bottom: 6px; }
 
 /* Table */
-.table-wrap { overflow-x: auto; max-height: calc(100vh - 340px); overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
+/* The list scrolls in its own box: the screen below the header, but never under 420px (and on a
+   phone, most of the screen), so it doesn't shrink to a sliver. */
+.table-wrap { overflow-x: auto; max-height: max(calc(100vh - 340px), 420px); overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
 table { width: 100%; border-collapse: collapse; min-width: 900px; }
 thead { position: sticky; top: 0; z-index: 2; }
 th { background: var(--bg2); padding: 8px 6px; text-align: left; font-size: 11px; color: var(--text2); cursor: pointer; user-select: none; white-space: nowrap; border-bottom: 2px solid var(--border); text-transform: uppercase; letter-spacing: 0.3px; }
@@ -156,13 +158,23 @@ th.plot-col[hidden] { display: none; }
 .hr-window { font-size: 12px; color: var(--text2); font-variant-numeric: tabular-nums; }
 .hr-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 8px 0 10px; font-size: 12px; color: var(--text2); }
 .hr-summary span { background: var(--bg); border-radius: 6px; padding: 6px 10px; }
-@media (max-width: 700px) { .hr-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) {
+  .hr-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hr-matrix tr > :first-child { width: 84px; }
+  .hr-matrix td { padding: 4px 2px; font-size: 12px; }
+  .hr-matrix .hr-tb { font-size: 9px; }
+  .table-wrap { max-height: max(80vh, 420px); }
+}
 .hr-summary strong { display: block; color: var(--text); font-size: 20px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .hr-matrix { border-collapse: separate; border-spacing: 3px; width: 100%; min-width: 0; table-layout: fixed; font-variant-numeric: tabular-nums; }
 .hr-matrix tr > :first-child { width: 130px; }
 .hr-matrix th { background: none; border: none; padding: 2px 6px; text-transform: none; letter-spacing: 0; cursor: default; font-weight: 400; text-align: center; }
 .hr-matrix tbody th { text-align: right; }
 .hr-matrix .badge { line-height: 1.25; text-align: center; }
+/* In narrow columns a label is clipped to its cell (full text on hover) rather than running into its neighbours. */
+.hr-matrix th, .hr-matrix td { overflow: hidden; }
+.hr-matrix td > * { white-space: nowrap; }
+.hr-matrix th .badge { max-width: 100%; overflow: hidden; vertical-align: middle; }
 .hr-matrix .hr-corner { color: var(--text2); font-size: 11px; text-align: right; }
 .hr-matrix td { padding: 6px 8px; text-align: center; border-radius: 4px; border: none; font-size: 14px; }
 .hr-cell { background: var(--bg); }
