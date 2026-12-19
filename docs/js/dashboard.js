@@ -741,9 +741,11 @@ document.getElementById('tbody').addEventListener('click', e => {
   document.querySelector('.tabs').scrollIntoView({ block: 'start', behavior: 'smooth' });
 });
 
-/* Seeders over time: when the table lists 1 to 8 torrents (either tab), one
-   line per torrent over the chosen range (the whole history on All). Eight is
-   the most series the categorical palette keeps distinguishable. */
+/* Seeders over time (States tab only): when the table lists 1 to 8 torrents,
+   one line per torrent over the chosen range (the whole history on All). Eight
+   is the most series the categorical palette keeps distinguishable. The
+   Transitions tab is for finding a torrent; clicking it opens States, where
+   the filters decide what related torrents to plot. */
 const SERIES_COLORS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
 const MAX_LINES = SERIES_COLORS.length;
 let seedTimer = null, seedKey = '', seedTicket = 0;
@@ -754,7 +756,7 @@ let seedTimer = null, seedKey = '', seedTicket = 0;
    color slot's position. */
 const plotSel = new Map();   // btih -> color slot
 const PLOT_ID_LEN = 10;
-const plotColumn = () => filtered.length > MAX_LINES;
+const plotColumn = () => currentTab === 'states' && filtered.length > MAX_LINES;
 function freeSlot() {
   const used = new Set(plotSel.values());
   for (let i = 0; i < MAX_LINES; i++) if (!used.has(i)) return i;
@@ -811,7 +813,7 @@ async function showSeedHistory() {
   const picking = plotColumn();
   const rows = picking ? filtered.filter(r => plotSel.has(r.btih)) : filtered.slice();
   const color = (r, i) => SERIES_COLORS[picking ? plotSel.get(r.btih) : i];
-  if (!filtered.length || !src || !src.seriesFor) {
+  if (currentTab !== 'states' || !filtered.length || !src || !src.seriesFor) {
     panel.hidden = true; seedKey = '';
     return;
   }
