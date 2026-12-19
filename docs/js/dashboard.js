@@ -372,8 +372,29 @@ async function renderTrendCharts(current) {
     : { month: 'short', day: 'numeric', year: 'numeric' });
 
   let ticket = 0;
+  // The view lives in the URL fragment so it can be linked: #range=1W (relative
+  // to the latest scrape whenever it's opened) or #from=…&to=… (fixed instants).
+  // Updated in place, so Back still leaves the page rather than stepping zooms.
+  const isoMin = t => new Date(Math.round(t / 6e4) * 6e4).toISOString().replace(/:00\.000Z$/, 'Z');
+  function writeHash(view) {
+    const hash = view.custom ? `#from=${isoMin(view.from)}&to=${isoMin(view.to)}`
+      : view.label === 'All' ? '' : `#range=${view.label}`;
+    if (hash !== location.hash) history.replaceState(null, '', location.pathname + location.search + hash);
+  }
+  function readHash() {
+    const q = new URLSearchParams(location.hash.slice(1));
+    const r = ranges.find(([label]) => label === q.get('range'));
+    if (r) return [preset(r[0], r[1])];
+    const from = Date.parse(q.get('from')), to = Date.parse(q.get('to'));
+    if (from < to) return [preset('All', lastMs - firstMs), { label: 'custom', custom: true, from, to }];
+    return null;
+  }
+  stack = readHash() || stack;
+  window.addEventListener('hashchange', () => { const st = readHash(); if (st) { stack = st; show(); } });
+
   async function show() {
     const view = stack[stack.length - 1];
+    writeHash(view);
     for (const [l, b] of buttons) b.setAttribute('aria-pressed', String(!view.custom && l === view.label));
     zoom.hidden = !view.custom;
     if (view.custom) {
