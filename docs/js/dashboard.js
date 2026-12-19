@@ -399,21 +399,45 @@ function chartStateFromUrl() {
   hideNever = q.get('nonever') === '1';
 }
 
-/* Cohorts (By Last Seen): each missing torrent by the month (UTC) it was last
-   seen with a seeder, i.e. the month its run at 0 seeders began: 'YYYY-MM';
-   'never' if it has never been seen with one; 'seeded' for everything else
-   (seeded now, or not scraped). Months run from history's first to the latest,
-   and each keeps its color whatever the view. */
-let cohortMonths = [];
+/* Cohorts (By Last Seen): each missing torrent by when (UTC) it was last seen
+   with a seeder, i.e. when its run at 0 seeders began: by week for about the
+   last month ('w' + the week's Monday, 'wYYYY-MM-DD': the latest scrape's week
+   and the 4 before it), by month before that ('YYYY-MM'; the month the weeks
+   start in counts only its days before them); 'never' if it has never been
+   seen with one; 'seeded' for everything else (seeded now, or not scraped).
+   The cohorts run from history's first to the latest, and each keeps its color
+   whatever the view. */
+const WEEKS = 5;
+let cohortMonths = [];  // every cohort key, oldest first (months, then weeks)
+let weeksFrom = 0;      // the first weekly cohort's Monday (ms)
 const monthOf = ms => new Date(ms).toISOString().slice(0, 7);
+const mondayOf = ms => { const d = Math.floor(ms / 864e5) * 864e5; return d - ((new Date(d).getUTCDay() + 6) % 7) * 864e5; };
+const cohortOf = ms => ms >= weeksFrom ? 'w' + new Date(mondayOf(ms)).toISOString().slice(0, 10) : monthOf(ms);
 function setCohortMonths(firstMs, lastMs) {
   cohortMonths = [];
+  weeksFrom = Math.max(mondayOf(lastMs) - (WEEKS - 1) * 7 * 864e5, mondayOf(firstMs));
   const d = new Date(firstMs);
-  for (let t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); t <= lastMs;
+  for (let t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); t < weeksFrom;
        t = Date.UTC(new Date(t).getUTCFullYear(), new Date(t).getUTCMonth() + 1, 1))
     cohortMonths.push(monthOf(t));
+  for (let t = weeksFrom; t <= lastMs; t += 7 * 864e5) cohortMonths.push(cohortOf(t));
 }
-const cohortLabel = m => new Date(m + '-01T00:00Z').toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' });
+// 'Week of Dec 14', 'Nov 2026', or for the month the weeks start in, its days before them: 'Nov 2026 (1–15)'.
+function cohortLabel(k) {
+  if (k.startsWith('w'))
+    return 'Week of ' + new Date(k.slice(1) + 'T00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const start = Date.parse(k + '-01T00:00Z');
+  const name = new Date(start).toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' });
+  return monthOf(weeksFrom) === k && weeksFrom > start ? name + ' (1–' + new Date(weeksFrom - 864e5).getUTCDate() + ')' : name;
+}
+// What a cohort covers, for its ⓘ: a week, a month, or the part of a month before the weeks.
+function cohortSpan(k) {
+  const day = ms => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  if (k.startsWith('w')) { const t = Date.parse(k.slice(1) + 'T00:00Z'); return day(t) + ' – ' + day(t + 6 * 864e5); }
+  if (monthOf(weeksFrom) === k && weeksFrom > Date.parse(k + '-01T00:00Z'))
+    return cohortLabel(k) + ', before ' + day(weeksFrom) + ' (later days are in the weekly cohorts)';
+  return cohortLabel(k);
+}
 // Dark (long gone) to light (recent): all reds and magentas, since they're all missing.
 function cohortColor(m) {
   const i = cohortMonths.indexOf(m), n = cohortMonths.length;
@@ -423,16 +447,16 @@ function cohortColor(m) {
 }
 function cohortOfRow(r) {
   if (r.danger === 'dead') return 'never';
-  if (r.danger === 'lapsed' && r.incomplete_since) return monthOf(Date.parse(r.incomplete_since));
+  if (r.danger === 'lapsed' && r.incomplete_since) return cohortOf(Date.parse(r.incomplete_since));
   return 'seeded';
 }
 // From a stored sample: seeders s, first seeded f, run at 0 since z, as of `at`.
 function cohortOfSample(c, at) {
   if (!c || c.s == null || c.s !== 0) return 'seeded';
   if (c.f == null || c.f > at) return 'never';
-  return c.z != null ? monthOf(c.z) : 'seeded';
+  return c.z != null ? cohortOf(c.z) : 'seeded';
 }
-// The list's "Last seeded month" (By Last Seen): '' (all), 'never' or 'YYYY-MM'.
+// The list's "Last seeded month" (By Last Seen): '' (all), 'never' or a cohort key.
 const cohortPick = () => chartView === 'lastseen' ? document.getElementById('f-cohort').value : '';
 function buildCohortSelect() {
   const sel = document.getElementById('f-cohort');
@@ -581,7 +605,7 @@ async function renderTrendCharts(current) {
     const sel = document.getElementById('f-cohort');
     if (chartView === 'lastseen' && sel.value) {
       const inView = rows.some(r => r.t >= view.from && r.t <= view.to &&
-        r.lastseen.some(x => x.n > 0 && (x.since == null ? 'never' : monthOf(x.since)) === sel.value));
+        r.lastseen.some(x => x.n > 0 && (x.since == null ? 'never' : cohortOf(x.since)) === sel.value));
       if (!inView) { sel.value = ''; render(); }
     }
     paint();
@@ -634,13 +658,13 @@ async function renderTrendCharts(current) {
       { key: 'never', color: resolve('var(--st-dead)'), divider: false, label: 'Not seeded since ' + first,
         info: '0 seeders, and never seen with a seeder since data collection began on ' + DATA_SINCE, hidden: hideNever, control: hide },
       ...cohortMonths.map(m => ({ key: m, color: cohortColor(m), label: 'Last seeded ' + cohortLabel(m),
-        info: '0 seeders; last seen with a seeder in ' + cohortLabel(m) })),
+        info: '0 seeders; last seen with a seeder in ' + cohortSpan(m) })),
     ];
     const zero = Object.fromEntries(chartSeries.flatMap(s => [[s.key, 0], [s.key + '_tb', 0]]));
     const data = rows.map(r => {
       const v = { t: r.t, span: r.span, ...zero };
       for (const x of r.lastseen) {
-        const key = x.since == null ? 'never' : monthOf(x.since);
+        const key = x.since == null ? 'never' : cohortOf(x.since);
         if (key in v) { v[key] += x.n; v[key + '_tb'] += x.tb; }
       }
       return v;
