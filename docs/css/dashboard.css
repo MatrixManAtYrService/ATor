@@ -184,7 +184,9 @@ th.plot-col[hidden] { display: none; }
 .sa-legend-hidden > :not(.legend-hide) { opacity: 0.45; }
 .legend-hide { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; color: var(--text2); cursor: pointer; }
 .cohort-ramp { display: inline-block; width: 120px; height: 10px; border-radius: 2px; }
-.cohort-end { color: var(--text); font-variant-numeric: tabular-nums; }
+.cohort-end { color: var(--text2); font-variant-numeric: tabular-nums; font-size: 11px; }
+.cohort-key .cohort-ramp { margin: 0 -1px; }
+.cohort-key strong { margin-left: 4px; }
 .chart-tabs { margin: 0 auto 0 0; border-bottom: none; }
 .chart-opts { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; }
 .chart-opt { display: inline-flex; align-items: center; gap: 5px; text-transform: none; letter-spacing: 0; font-weight: 500; cursor: pointer; }
