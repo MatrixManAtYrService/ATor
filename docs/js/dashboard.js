@@ -320,7 +320,7 @@ const STATUS_SERIES = [
   { key: 'lapsed', label: 'Incomplete (transient)', color: 'var(--st-lapsed)',
     info: '0 seeders now, but seen with at least one seeder before' },
   { key: 'critical', label: 'Critical', color: 'var(--st-critical)', divider: false, info: '1–2 seeders' },
-  { key: 'endangered', label: 'Endangered', color: 'var(--st-endangered)', divider: false, info: '3–5 seeders' },
+  { key: 'endangered', label: 'Endangered', color: 'var(--st-endangered)', divider: false, blend: true, info: '3–5 seeders' },
   { key: 'healthy', label: 'Healthy', color: 'var(--st-healthy)', info: 'More than 5 seeders' },
 ];
 
@@ -463,7 +463,7 @@ async function renderTrendCharts(current) {
     toggle.appendChild(document.createTextNode(' by status'));
     const pick = r => Object.fromEntries(STATUS_SERIES.map(s => [s.key, r[k(s.key)]]));
     stackedArea(document.getElementById('chart-torrents'), {
-      series, domain: [view.from, view.to], title: toggle,
+      series, domain: [view.from, view.to], title: toggle, bandLabels: false,
       ...(tbMode ? { fmt: tb } : {}),
       latest: pick(current),
       points: rows.map(r => ({ t: new Date(r.t), span: r.span, v: pick(r) })),

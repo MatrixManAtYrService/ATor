@@ -4,6 +4,8 @@
  *   title,                      // shown above the chart, names what is stacked (text or a DOM node)
  *   series: [{ key, label, color, divider, info }],   // bottom of the stack first; divider: false
  *                               // info: hover text for an (i) icon after the legend label
+ *                               // blend: true fades this band into the one above (no crisp edge)
+ *   bandLabels: false,          // leave the band names off the plot (the legend still has them)
  *                               // drops the line between this band and the one above
  *   points: [{ t: Date, v: { key: number }, span? }],   // any spacing; x is real time;
  *                               // span (ms): the point summarizes a bucket that long, centred on t
@@ -228,10 +230,27 @@
       // first, so each lower band covers the one above. Abutting shapes would
       // leave an anti-aliased seam of background between them.
       const base = `${xs[xs.length - 1]},${y(0)} ${xs[0]},${y(0)}`;
+      const topEdge = i => xs.map((xx, j) => `${xx},${y(stacks[j][i][1])}`).join(' ');
+      // A run of bands joined by blend is painted as usual (its top band
+      // stretched up to the plot's top), blurred vertically so neighbours fade
+      // into each other, then clipped back to the run's real top edge. Below the
+      // run, the lower bands cover the blur as they cover everything else.
+      let blendGroup = null;
       series.slice().reverse().forEach(s => {
         const i = series.indexOf(s);
-        const top = xs.map((xx, j) => `${xx},${y(stacks[j][i][1])}`);
-        svg('polygon', { points: top.join(' ') + ' ' + base, fill: s.color }, bands);
+        const inRun = s.blend || (i > 0 && series[i - 1].blend);
+        if (!inRun) { blendGroup = null; return svg('polygon', { points: topEdge(i) + ' ' + base, fill: s.color }, bands); }
+        if (!blendGroup) {  // the run's top band
+          const fid = 'sa-blend-' + (++clipSeq), cid = 'sa-blendclip-' + clipSeq;
+          const defs = svg('defs', {}, bands);
+          const f = svg('filter', { id: fid, filterUnits: 'userSpaceOnUse', x: 0, y: -H, width: W, height: 3 * H }, defs);
+          svg('feGaussianBlur', { stdDeviation: `0 ${Math.max(4, ih * 0.08)}` }, f);
+          svg('polygon', { points: topEdge(i) + ' ' + base }, svg('clipPath', { id: cid }, defs));
+          blendGroup = svg('g', { filter: `url(#${fid})` }, svg('g', { 'clip-path': `url(#${cid})` }, bands));
+          svg('rect', { x: 0, y: -H, width: W, height: H + y(0), fill: s.color }, blendGroup);
+        } else {
+          svg('polygon', { points: topEdge(i) + ' ' + base, fill: s.color }, blendGroup);
+        }
       });
       series.slice(0, -1).forEach((s, i) => {
         if (s.divider === false) return;
@@ -249,7 +268,7 @@
       const li = inside[inside.length - 1];
       const lastSt = stacks[li];
       const bandRight = li < xs.length - 1 ? M.left + iw : xs[li];
-      series.forEach((s, i) => {
+      if (opts.bandLabels !== false) series.forEach((s, i) => {
         const [a, b] = lastSt[i];
         const hpx = y(a) - y(b);
         if (hpx < 15) return;
