@@ -1,14 +1,11 @@
-/* Header — one column, top to bottom:
-   title + last scrape | trend charts (full width) | how to help | seed generator | its result */
+/* Header: title across the top; the two charts stacked on the left (sharing
+   one time axis); "how to help" on the right, collapsible to a slim tab. */
 .header-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 320px);
   grid-template-areas:
-    "title"
-    "stats"
-    "help"
-    "seedgen"
-    "result";
+    "title title"
+    "stats help";
   gap: 10px;
   margin-bottom: 8px;
   align-items: start;
@@ -20,7 +17,8 @@
 .scrape-time { color: var(--text); font-size: 15px; }
 
 /* Stats */
-.stats-wrap { grid-area: stats; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-self: stretch; min-width: 0; }
+.stats-wrap { grid-area: stats; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-self: start; min-width: 0; }
+.header-row.help-collapsed { grid-template-columns: minmax(0, 1fr) auto; }
 .range-bar { grid-column: 1 / -1; justify-self: end; display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .range-bar[hidden] { display: none; }
 .range-bar button { background: var(--bg2); color: var(--text2); border: none; border-left: 1px solid var(--border); padding: 4px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
@@ -123,17 +121,36 @@ tr.danger-healthy { border-left: 3px solid var(--green); }
 .mag.ok { color: var(--green); border-color: var(--green); }
 
 /* How to help */
-.help-box { grid-area: help; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 16px; font-size: 12px; line-height: 1.6; }
-.help-box h3 { font-size: 14px; margin-bottom: 4px; color: var(--text); }
-.help-box ol { padding-left: 20px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 32px; }
-@media (max-width: 1000px) { .help-box ol { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 600px) { .help-box ol { grid-template-columns: minmax(0, 1fr); } }
+.help-box { grid-area: help; align-self: start; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; font-size: 12px; line-height: 1.6; }
+.help-box[hidden] { display: none; }
+.help-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.help-box h3 { font-size: 14px; color: var(--text); }
+.help-box ol { padding-left: 20px; }
+.help-box li { margin-bottom: 4px; }
+.help-hide { background: none; border: none; color: var(--text2); font-size: 12px; cursor: pointer; white-space: nowrap; padding: 0; }
+.help-hide:hover { color: var(--text); }
+.help-show { grid-area: help; align-self: start; writing-mode: vertical-rl; background: var(--bg2); border: 1px solid var(--border);
+  border-radius: 8px; color: var(--text2); font-size: 12px; font-weight: 600; padding: 12px 6px; cursor: pointer; }
+.help-show:hover { color: var(--text); }
+.help-show[hidden] { display: none; }
+
+/* States / Transitions tabs */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 6px 0 10px; }
+.tabs button { background: none; border: none; border-bottom: 2px solid transparent; color: var(--text2);
+  font-size: 14px; font-weight: 600; padding: 8px 14px; cursor: pointer; margin-bottom: -1px; }
+.tabs button:hover { color: var(--text); }
+.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--blue); }
+.states-only { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; align-items: flex-start; }
+.states-only[hidden] { display: none; }
+.tab-note { background: var(--bg2); border: 1px dashed var(--border); border-radius: 8px; padding: 10px 14px; margin-bottom: 8px; color: var(--text2); font-size: 13px; }
+.tab-note[hidden] { display: none; }
 .help-box code { background: var(--bg3); padding: 1px 5px; border-radius: 3px; font-size: 10px; }
 
 /* Responsive */
 @media (max-width: 768px) {
+  .header-row, .header-row.help-collapsed { grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "stats" "help"; }
+  .help-show { writing-mode: horizontal-tb; justify-self: start; padding: 6px 12px; }
   .stats-grid { width: 100%; }
-  .stats-wrap { grid-template-columns: 1fr; }
   .bulk-gen-inner { flex-direction: column; align-items: stretch; }
   .bulk-inputs { flex-direction: column; }
   .bulk-inputs select, .bulk-inputs .btn { width: 100%; }

@@ -33,8 +33,13 @@
       <div class="trend-chart" id="chart-torrents"><div class="sa-empty">Loading trend&hellip;</div></div>
       <div class="trend-chart" id="chart-tb"><div class="sa-empty">Loading trend&hellip;</div></div>
     </div>
-    <div class="help-box">
-      <h3>How to help save the archive</h3>
+    <button type="button" class="help-show" id="help-show" onclick="setHelpCollapsed(false)" hidden
+            title="Show how to help">How to help &#9666;</button>
+    <div class="help-box" id="help-box">
+      <div class="help-head">
+        <h3>How to help save the archive</h3>
+        <button type="button" class="help-hide" onclick="setHelpCollapsed(true)" title="Hide this panel">Hide &#9656;</button>
+      </div>
       <ol>
         <li>Find a torrent below marked <span class="badge badge-dead">dead</span> or <span class="badge badge-critical">critical</span> that fits your available disk space</li>
         <li>Click <strong>copy</strong> to grab its magnet link</li>
@@ -43,6 +48,14 @@
       </ol>
       <p style="margin-top:8px;color:var(--text2)">Swarm data refreshes automatically about every 15 minutes; the badge at the top right shows when it was last scraped. Code: <a href="https://github.com/MatrixManAtYrService/ATor">this fork</a> of <a href="https://github.com/Project-ELYX/ATor">Project-ELYX/ATor</a>.</p>
     </div>
+  </div>
+
+  <div class="tabs" role="tablist" aria-label="Table view">
+    <button type="button" role="tab" id="tab-states" aria-selected="true" onclick="setTab('states')">States</button>
+    <button type="button" role="tab" id="tab-transitions" aria-selected="false" onclick="setTab('transitions')">Transitions</button>
+  </div>
+
+  <div class="states-only" id="states-only">
     <div class="bulk-gen" id="bulk-gen">
       <div class="bulk-gen-inner">
         <div class="bulk-top">
@@ -86,6 +99,10 @@
     </div>
   </div>
 
+  <div class="tab-note" id="transitions-note" hidden>
+    Pick a time range above &mdash; a range button, or drag across a chart &mdash; to list the torrents whose status changed between its start and end.
+  </div>
+
   <div class="controls">
     <input type="text" class="search-box" id="f-search" placeholder="Search by name&hellip;" oninput="render()">
     <select id="f-danger" onchange="render()">
@@ -105,9 +122,6 @@
     <input type="number" id="f-max" placeholder="Max GB" style="width:85px" oninput="render()">
     <input type="number" id="f-anna-min" placeholder="Min Score" step="any" style="width:95px" oninput="render()">
     <input type="number" id="f-anna-max" placeholder="Max Score" step="any" style="width:95px" oninput="render()">
-    <label class="filter-check" id="f-transitions-wrap">
-      <input type="checkbox" id="f-transitions" disabled onchange="onTransitionsToggle()"> Transitions only
-    </label>
     <select id="f-sort" onchange="render()">
       <option value="seeders_asc">Seeders &uarr; (most urgent)</option>
       <option value="seeders_desc">Seeders &darr;</option>

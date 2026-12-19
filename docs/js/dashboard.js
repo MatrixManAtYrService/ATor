@@ -1,9 +1,10 @@
 /* ATor dashboard logic */
 
 let allRows = [], filtered = [], sortCol = 'live_seeders', sortDir = 'asc';
+let currentTab = 'states';  // 'states' | 'transitions'
 
 /* Page state in the URL fragment, so views can be linked:
-   chart range (range | from,to), every filter, the sort, and transitions (tr). */
+   chart range (range | from,to), every filter, the sort, the tab, auto-refresh (ar). */
 function urlParams() { return new URLSearchParams(location.hash.slice(1)); }
 function setUrlParams(changes) {
   const q = urlParams();
@@ -26,14 +27,16 @@ function filtersFromUrl() {
   const sel = document.getElementById('f-sort');
   const opt = { live_seeders: 'seeders', anna_score: 'anna', data_size_gb: 'size', change: 'change' }[sortCol];
   if (opt && [...sel.options].some(o => o.value === opt + '_' + sortDir)) sel.value = opt + '_' + sortDir;
-  document.getElementById('f-transitions').checked = q.get('tr') === '1';
+  currentTab = (q.get('tab') === 'transitions' || q.get('tr') === '1') ? 'transitions' : 'states';
+  applyTab();
   document.getElementById('f-autorefresh').checked = q.get('ar') !== '0';
 }
 function filtersToUrl() {
   const changes = {};
   for (const [k, id] of Object.entries(FILTER_KEYS)) changes[k] = document.getElementById(id).value;
   changes.sort = (sortCol === 'live_seeders' && sortDir === 'asc') ? null : sortCol + ':' + sortDir;
-  changes.tr = document.getElementById('f-transitions').checked;
+  changes.tab = currentTab === 'transitions' ? 'transitions' : null;
+  changes.tr = null;
   changes.ar = document.getElementById('f-autorefresh').checked ? null : '0';
   setUrlParams(changes);
 }
@@ -97,7 +100,9 @@ function render() {
   const search = document.getElementById('f-search').value.toLowerCase();
 
   const tr = transitionsActive();
+  const trTab = currentTab === 'transitions';
   filtered = allRows.filter(r => {
+    if (trTab && !tr) return false;
     if (tr) {
       const t = transitions.map.get(r.btih);
       if (!t || t.old === t.new) return false;
@@ -152,7 +157,9 @@ function render() {
   document.getElementById('count-line').textContent = tr
     ? 'Showing ' + filtered.length.toLocaleString() + ' torrents whose status changed between ' +
       transitions.fromLabel + ' and ' + transitions.toLabel
+    : trTab ? (transitions.view ? 'Comparing statuses at the start and end of the range…' : '')
     : 'Showing ' + filtered.length.toLocaleString() + ' of ' + allRows.length.toLocaleString() + ' torrents';
+  document.getElementById('transitions-note').hidden = !(trTab && !transitions.view);
   document.getElementById('th-old-status').hidden = !tr;
   document.getElementById('th-status-label').textContent = tr ? 'New status' : 'Status';
   filtersToUrl();
@@ -481,13 +488,19 @@ async function renderTrendCharts(current) {
       onBrush: (from, to) => { stack.push({ label: 'custom', custom: true, from, to }); show(); },
       onReset: zoomOut,
     };
-    stackedArea(document.getElementById('chart-torrents'), {
-      ...common, title: 'Torrents by status',
+    // Both charts share a time axis; hovering or dragging in one shows in the other.
+    let ca, cb;
+    const mirror = other => ({
+      onHover: t => { const o = other(); if (o) t === null ? o.hoverEnd() : o.hoverAt(t); },
+      onBrushMove: (from, to) => { const o = other(); if (o) from === null ? o.brushEnd() : o.brushAt(from, to); },
+    });
+    ca = stackedArea(document.getElementById('chart-torrents'), {
+      ...common, ...mirror(() => cb), title: 'Torrents by status',
       latest: { dead: current.dead, critical: current.critical, endangered: current.endangered, healthy: current.healthy },
       points: pts(r => ({ dead: r.dead, critical: r.critical, endangered: r.endangered, healthy: r.healthy })),
     });
-    stackedArea(document.getElementById('chart-tb'), {
-      ...common, title: 'Data by status (TB)', fmt: tb,
+    cb = stackedArea(document.getElementById('chart-tb'), {
+      ...common, ...mirror(() => ca), title: 'Data by status (TB)', fmt: tb,
       latest: { dead: current.dead_tb, critical: current.critical_tb, endangered: current.endangered_tb, healthy: current.healthy_tb },
       points: pts(r => ({ dead: r.dead_tb, critical: r.critical_tb, endangered: r.endangered_tb, healthy: r.healthy_tb })),
     });
@@ -595,26 +608,23 @@ const statusOf = s => (s === null || s === undefined || s < 0) ? 'unknown'
   : s === 0 ? 'dead' : s <= 2 ? 'critical' : s <= 5 ? 'endangered' : 'healthy';
 
 function transitionsActive() {
-  return transitions.ready && !!transitions.view && document.getElementById('f-transitions').checked;
+  return transitions.ready && !!transitions.view && currentTab === 'transitions';
 }
 
 function setTrendView(view, lastMs, source) {
-  Object.assign(transitions, { view, lastMs, source });
-  const box = document.getElementById('f-transitions');
-  const wrap = document.getElementById('f-transitions-wrap');
   const can = !!(source && source.statusAt);
-  box.disabled = !view || !can;
-  wrap.classList.toggle('disabled', box.disabled);
-  wrap.title = !can ? 'Needs the history store, which this data source does not have'
-    : !view ? 'Pick a time range first (a range button, or drag across a chart)'
-    : 'Only torrents whose status changed between the start and end of the selected time range';
-  if (!view && box.checked) box.checked = false;
+  Object.assign(transitions, { view: can ? view : null, lastMs, source });
+  const tab = document.getElementById('tab-transitions');
+  tab.disabled = !can;
+  tab.title = can ? 'Torrents whose status changed during the selected time range'
+    : 'Needs the history store, which this data source does not have';
+  if (!can && currentTab === 'transitions') { currentTab = 'states'; applyTab(); }
   onTransitionsToggle();
 }
 
 async function onTransitionsToggle() {
   const v = transitions.view;
-  if (!document.getElementById('f-transitions').checked || !v) {
+  if (currentTab !== 'transitions' || !v) {
     transitions.ready = false;
     return render();
   }
@@ -622,7 +632,7 @@ async function onTransitionsToggle() {
   if (transitions.ready && transitions.key === key) return render();
   transitions.ready = false;
   const mine = ++transitions.ticket;
-  document.getElementById('count-line').textContent = 'Comparing statuses at the start and end of the range…';
+  render();  // shows 'Comparing…' while the queries run
   const endsNow = v.to >= transitions.lastMs - 30 * 6e4;
   const [a, b] = await Promise.all([transitions.source.statusAt(v.from), endsNow ? null : transitions.source.statusAt(v.to - 1)]);
   if (mine !== transitions.ticket) return;  // the range changed meanwhile
@@ -674,3 +684,27 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden || !document.getElementById('f-autorefresh').checked || !currentStats) return;
   if (Date.now() > new Date(currentStats.scrape_time).getTime() + SCRAPE_EVERY + 6e4) refreshData();
 });
+
+/* States | Transitions tabs. The seed generator belongs to States; switching
+   away clears any generated selection so the tables don't mix. */
+function applyTab() {
+  for (const name of ['states', 'transitions'])
+    document.getElementById('tab-' + name).setAttribute('aria-selected', String(name === currentTab));
+  document.getElementById('states-only').hidden = currentTab !== 'states';
+}
+function setTab(name) {
+  if (name === currentTab) return;
+  currentTab = name;
+  applyTab();
+  if (bulkSelected.length) clearBulk();
+  onTransitionsToggle();
+}
+
+/* "How to help" collapses to a slim tab; remembered in this browser. */
+function setHelpCollapsed(collapsed) {
+  document.getElementById('help-box').hidden = collapsed;
+  document.getElementById('help-show').hidden = !collapsed;
+  document.querySelector('.header-row').classList.toggle('help-collapsed', collapsed);
+  try { localStorage.setItem('ator.helpCollapsed', collapsed ? '1' : '0'); } catch (e) { /* private mode */ }
+}
+try { if (localStorage.getItem('ator.helpCollapsed') === '1') setHelpCollapsed(true); } catch (e) { /* private mode */ }

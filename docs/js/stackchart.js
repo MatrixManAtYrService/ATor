@@ -8,10 +8,14 @@
  *   domain: [fromMs, toMs],     // x range (default: the points' extent); points outside are clipped
  *   onBrush: (fromMs, toMs) => void,   // drag across the plot to choose a range
  *   onReset: () => void,        // double-click the plot
+ *   onHover: (ms | null) => void,      // the hovered sample's time; null on leave
+ *   onBrushMove: (fromMs, toMs) | (null) => void,   // a drag in progress; null when it ends
+ * })
+ * returns { hoverAt(ms), hoverEnd(), brushAt(fromMs, toMs), brushEnd() } so two
+ * charts on the same time axis can mirror each other's crosshair and selection.
  *   latest: { key: number },  // legend values (default: the last point)
  *   fmt: n => string,           // value formatter for legend, tooltip, table (default: full number)
  *   axisFmt: n => string,       // y-axis tick formatter (default: compact, 12K)
- * })
  *
  * Bands are separated by a 2px surface-colored gap; labels inside a band only
  * when they fit; hover anywhere in the plot for a crosshair readout of every
@@ -106,6 +110,9 @@
   let clipSeq = 0;
 
   window.stackedArea = function (root, opts) {
+    // Mirroring hooks; each draw() points them at its own elements.
+    const link = { hoverAt() {}, hoverEnd() {}, brushAt() {}, brushEnd() {} };
+    const emit = (name, ...args) => opts[name] && opts[name](...args);
     const { title, series, fmt = n => n.toLocaleString(undefined, { maximumFractionDigits: 0 }), axisFmt = compact } = opts;
     const points = opts.points.slice().sort((a, b) => a.t - b.t);
     root.textContent = '';
@@ -155,7 +162,7 @@
 
     if (points.length < 2) {
       el('div', 'sa-empty', plotWrap, 'Not enough history yet to draw a trend.');
-      return;
+      return link;
     }
 
     const stackOf = p => {
@@ -220,7 +227,7 @@
 
       // Only points inside the plot answer hover and carry the end labels.
       const inside = xs.map((xx, j) => j).filter(j => xs[j] >= M.left - 0.5 && xs[j] <= M.left + iw + 0.5);
-      if (!inside.length) return;
+      if (!inside.length) return;  // nothing to hover: link keeps its last (or no-op) hooks
 
       // Labels inside each band at the right end, only where they fit.
       const lastSt = stacks[inside[inside.length - 1]];
@@ -261,6 +268,20 @@
       const hide = () => { cross.setAttribute('visibility', 'hidden'); tip.hidden = true; };
       const px = e => Math.max(M.left, Math.min(M.left + iw, e.clientX - svgEl.getBoundingClientRect().left));
       const tAt = xx => t0 + ((xx - M.left) / iw) * (t1 - t0);
+      const clampX = t => Math.max(M.left, Math.min(M.left + iw, x(t)));
+      const setBrush = (a, b) => {
+        brush.setAttribute('x', Math.min(a, b));
+        brush.setAttribute('width', Math.abs(b - a));
+        brush.setAttribute('visibility', 'visible');
+      };
+      const endBrush = () => brush.setAttribute('visibility', 'hidden');
+      Object.assign(link, {
+        hoverAt: t => show(nearest(x(t))),
+        hoverEnd: hide,
+        brushAt: (a, b) => { hide(); setBrush(clampX(a), clampX(b)); },
+        brushEnd: endBrush,
+      });
+
       let dragFrom = null;
       hit.addEventListener('pointerdown', e => {
         if (!opts.onBrush || e.button !== 0) return;
@@ -269,25 +290,30 @@
       });
       hit.addEventListener('pointermove', e => {
         const at = px(e);
-        if (dragFrom === null) return show(nearest(at));
+        if (dragFrom === null) {
+          const j = nearest(at);
+          show(j);
+          return emit('onHover', dp[j].t.getTime());
+        }
         hide();
-        brush.setAttribute('x', Math.min(dragFrom, at));
-        brush.setAttribute('width', Math.abs(at - dragFrom));
-        brush.setAttribute('visibility', 'visible');
+        setBrush(dragFrom, at);
+        emit('onBrushMove', tAt(Math.min(dragFrom, at)), tAt(Math.max(dragFrom, at)));
       });
       hit.addEventListener('pointerup', e => {
         if (dragFrom === null) return;
         const a = dragFrom, b = px(e);
         dragFrom = null;
-        brush.setAttribute('visibility', 'hidden');
+        endBrush();
+        emit('onBrushMove', null);
         if (Math.abs(b - a) >= 8) opts.onBrush(tAt(Math.min(a, b)), tAt(Math.max(a, b)));
       });
-      hit.addEventListener('pointercancel', () => { dragFrom = null; brush.setAttribute('visibility', 'hidden'); });
-      hit.addEventListener('pointerleave', () => { if (dragFrom === null) hide(); });
-      hit.addEventListener('dblclick', () => opts.onReset && opts.onReset());
+      hit.addEventListener('pointercancel', () => { dragFrom = null; endBrush(); emit('onBrushMove', null); });
+      hit.addEventListener('pointerleave', () => { if (dragFrom === null) { hide(); emit('onHover', null); } });
+      hit.addEventListener('dblclick', () => emit('onReset'));
     }
 
     draw();
     new ResizeObserver(() => { if (plotWrap.clientWidth !== W) draw(); }).observe(plotWrap);
+    return link;
   };
 })();
