@@ -4,6 +4,7 @@
  *   title,                      // shown above the chart, names what is stacked
  *   series: [{ key, label, color }],   // bottom of the stack first
  *   points: [{ t: Date, v: { key: number } }],   // any spacing; x is real time
+ *   latest: { key: number },  // legend values (default: the last point)
  *   fmt: n => string,           // value formatter for legend, tooltip, table (default: full number)
  *   axisFmt: n => string,       // y-axis tick formatter (default: compact, 12K)
  * })
@@ -101,13 +102,14 @@
     tableBtn.type = 'button';
     tableBtn.setAttribute('aria-expanded', 'false');
 
-    // Legend: one entry per band, with its latest value (top of stack first).
+    // Legend: one entry per band, with its current value (top of stack first).
     const last = points[points.length - 1];
+    const now = opts.latest || (last && last.v);
     const legend = el('div', 'sa-legend', root);
     for (const s of series.slice().reverse()) {
       const item = el('span', 'sa-legend-item', legend);
       const sw = el('span', 'sa-swatch', item); sw.style.background = s.color;
-      el('strong', null, item, last ? fmt(last.v[s.key] || 0) : '—');
+      el('strong', null, item, now ? fmt(now[s.key] || 0) : '—');
       el('span', 'sa-legend-label', item, s.label);
     }
 
@@ -156,7 +158,7 @@
       if (!W) return;
       if (svgEl) svgEl.remove();
       svgEl = svg('svg', { width: W, height: H, role: 'img',
-        'aria-label': title + ': ' + series.map(s => s.label + ' ' + fmt(last.v[s.key] || 0)).join(', ') });
+        'aria-label': title + ': ' + series.map(s => s.label + ' ' + fmt(now[s.key] || 0)).join(', ') });
       plotWrap.insertBefore(svgEl, tip);
       const iw = W - M.left - M.right, ih = H - M.top - M.bottom;
       const x = t => M.left + ((t - t0) / (t1 - t0)) * iw;

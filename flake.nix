@@ -14,11 +14,11 @@
         # fabricated data; falls back to the flake's own copy elsewhere.
         fakedata = pkgs.writeShellApplication {
           name = "fakedata";
-          runtimeInputs = [ pkgs.python3 ];
+          runtimeInputs = [ (pkgs.python3.withPackages (ps: [ ps.duckdb ])) ];
           text = ''
             docs=docs
             if [ ! -f "$docs/index.html" ]; then docs=${self}/docs; fi
-            exec python3 ${./dev/fakedata.py} --docs "$docs" "$@"
+            exec python3 ${self}/dev/fakedata.py --docs "$docs" "$@"
           '';
         };
       });

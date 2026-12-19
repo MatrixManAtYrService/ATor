@@ -94,6 +94,7 @@ dashboard:              R2 public URL  →  fallback: upstream data branch (6-ho
 
 - `helper/live.py` runs upstream's own `scrape_swarm.py` and `generate_json.py` unchanged, so the ranking is identical to upstream's. It doesn't publish a scrape that covered fewer than 90% of torrents, so a bad run never replaces good data.
 - Visitors read a static file from R2. They never contact the seedbox, so traffic doesn't cause extra scrapes or reveal the box's address.
+- Each cycle also updates a history store (`helper/store.py`, a DuckDB file on the seedbox) and publishes it as Parquet: per-torrent and per-status, **hourly for the last 7 days and daily before that**. The dashboard's charts query these files in the browser with DuckDB-WASM, reading only the byte ranges they need; each zoom level is a different query, which is also what per-torrent drill-downs will use.
 - The trends page reads `history.jsonl` from the same bucket. It was seeded with upstream's history, so the charts continue from where upstream's left off.
 
 ### Running it yourself
@@ -116,6 +117,15 @@ You need a Linux machine with systemd and an R2 bucket (or any S3-compatible buc
 3. Set `LIVE_DATA_BASE` in `docs/js/shared.js` to your bucket's public URL.
 
 Logs are in `~/.local/state/ator/live.log`, and the last cycle's result is in `~/.local/state/ator/status.json`.
+
+### Working on the dashboard with fake data
+
+```bash
+nix run .#fakedata                 # a year of fabricated history at http://127.0.0.1:8770/
+nix run .#fakedata -- --days 30    # a month
+```
+
+It serves `docs/` from your working tree (edits show on reload) and generates the same Parquet files the seedbox publishes. Nix flakes only see files git knows about, so `git add` new files first.
 
 ### Scraping once by hand
 

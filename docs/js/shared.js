@@ -24,6 +24,9 @@ function dl(name, content, type) {
   a.click();
 }
 
+// The site's root folder (this script lives in <root>/js/), for pages at any depth.
+const SITE_ROOT = new URL('..', document.currentScript.src).href;
+
 // Live data: the seedbox scrapes every ~15 min and uploads here (helper/live.py).
 // Empty string disables it. The data branch is the fallback (6-hourly, GitHub Actions).
 const LIVE_DATA_BASE = 'https://pub-ac23406036ad4be5983c63a585b470e9.r2.dev/';

@@ -332,37 +332,37 @@ async function renderTrendCharts(current) {
   const css = getComputedStyle(document.documentElement);
   const resolve = c => c.startsWith('var(') ? css.getPropertyValue(c.slice(4, -1)).trim() : c;
   const series = STATUS_SERIES.map(s => ({ ...s, color: resolve(s.color) }));
-  let rows = [];
-  try {
-    const h = await loadHistoryText();
-    rows = h.text.split('\n').filter(l => l.trim()).map(l => JSON.parse(l));
-  } catch (e) { /* no history: draw from the current snapshot alone */ }
-  // The table's snapshot is the source of truth for "now".
-  if (!rows.length || rows[rows.length - 1].scrape_time < current.scrape_time) rows.push(current);
-  const all = rows.map(r => ({ t: new Date(r.scrape_time), r }));
-  const span = all[all.length - 1].t - all[0].t;
   const tb = n => n.toLocaleString(undefined, { maximumFractionDigits: 0 }) + ' TB';
+  const lastMs = new Date(current.scrape_time).getTime();
 
-  function draw(rangeMs) {
-    const from = rangeMs ? all[all.length - 1].t.getTime() - rangeMs : -Infinity;
-    const inRange = all.filter(p => p.t.getTime() >= from);
+  // Each range is a query. Hourly status rows cover the last week; daily rows
+  // cover everything, so long ranges read those.
+  let source;
+  try {
+    source = await parquetTrendSource(lastMs);
+  } catch (e) {
+    console.warn('trend charts: falling back to history.jsonl', e);
+  }
+  if (!source) source = await jsonlTrendSource(current);
+
+  function paint(rows) {
+    const pts = pick => rows.map(r => ({ t: new Date(r.t), v: pick(r) }));
     stackedArea(document.getElementById('chart-torrents'), {
-      title: 'Torrents by status',
-      series,
-      points: inRange.map(({ t, r }) => ({ t, v: { dead: r.dead, critical: r.critical, endangered: r.endangered, healthy: r.healthy } })),
+      title: 'Torrents by status', series,
+      latest: { dead: current.dead, critical: current.critical, endangered: current.endangered, healthy: current.healthy },
+      points: pts(r => ({ dead: r.dead, critical: r.critical, endangered: r.endangered, healthy: r.healthy })),
     });
     stackedArea(document.getElementById('chart-tb'), {
-      title: 'Data by status (TB)',
-      series,
-      fmt: tb,
-      points: inRange.map(({ t, r }) => ({ t, v: { dead: r.dead_tb, critical: r.critical_tb, endangered: r.endangered_tb, healthy: r.healthy_tb } })),
+      title: 'Data by status (TB)', series, fmt: tb,
+      latest: { dead: current.dead_tb, critical: current.critical_tb, endangered: current.endangered_tb, healthy: current.healthy_tb },
+      points: pts(r => ({ dead: r.dead_tb, critical: r.critical_tb, endangered: r.endangered_tb, healthy: r.healthy_tb })),
     });
   }
 
   // Range buttons: only the ones shorter than the history we have, plus All.
   const DAYMS = 864e5;
   const ranges = [['1D', DAYMS], ['1W', 7 * DAYMS], ['1M', 30 * DAYMS], ['6M', 182 * DAYMS]]
-    .filter(([, ms]) => span > ms).concat([['All', null]]);
+    .filter(([, ms]) => source.span > ms).concat([['All', null]]);
   const bar = document.getElementById('range-bar');
   bar.textContent = '';
   const buttons = ranges.map(([label, ms]) => {
@@ -373,10 +373,60 @@ async function renderTrendCharts(current) {
     bar.appendChild(b);
     return [label, b];
   });
-  function select(label, ms) {
+  let ticket = 0;
+  async function select(label, ms) {
     for (const [l, b] of buttons) b.setAttribute('aria-pressed', String(l === label));
-    draw(ms);
+    const mine = ++ticket;
+    const rows = await source.rows(ms);
+    if (mine === ticket) paint(rows);  // a later click wins
   }
   bar.hidden = ranges.length < 2;
   select('All', null);
+}
+
+const STATUS_COLS = 'dead::DOUBLE dead, critical::DOUBLE critical, endangered::DOUBLE endangered, healthy::DOUBLE healthy, ' +
+  'dead_tb, critical_tb, endangered_tb, healthy_tb';
+
+async function parquetTrendSource(lastMs) {
+  const db = await import(SITE_ROOT + 'js/db.js');
+  const base = await db.parquetBase();
+  if (!base) return null;
+  const hourly = `read_parquet('${base}status_hourly.parquet')`;
+  const daily = `read_parquet('${base}status_daily.parquet')`;
+  const [ext] = await db.query(`select epoch_ms(min(day)::TIMESTAMP)::DOUBLE as first,
+      (select epoch_ms(min(ts))::DOUBLE from ${hourly}) as first_hour from ${daily}`);
+  return {
+    span: lastMs - ext.first,
+    rows(ms) {
+      const from = ms ? lastMs - ms : -Infinity;
+      if (ms && from >= ext.first_hour) {
+        return db.query(`select epoch_ms(ts)::DOUBLE t, ${STATUS_COLS} from ${hourly}
+                         where epoch_ms(ts) >= ${from} order by ts`);
+      }
+      // Complete days, each at its noon, then the latest hourly row as "now"
+      // (today's daily row is a partial-day average, which would skew the end).
+      return db.query(`select * from (
+          select epoch_ms(day::TIMESTAMP + interval 12 hour)::DOUBLE t, ${STATUS_COLS} from ${daily}
+          where day < (select max(ts)::DATE from ${hourly})
+            and epoch_ms(day::TIMESTAMP + interval 1 day) > ${isFinite(from) ? from : 0}
+          union all
+          (select epoch_ms(ts)::DOUBLE t, ${STATUS_COLS} from ${hourly} order by ts desc limit 1)
+        ) order by t`);
+    },
+  };
+}
+
+async function jsonlTrendSource(current) {
+  let rows = [];
+  try {
+    const h = await loadHistoryText();
+    rows = h.text.split('\n').filter(l => l.trim()).map(l => JSON.parse(l));
+  } catch (e) { /* no history: draw from the current snapshot alone */ }
+  if (!rows.length || rows[rows.length - 1].scrape_time < current.scrape_time) rows.push(current);
+  const all = rows.map(r => ({ ...r, t: new Date(r.scrape_time).getTime() }));
+  const last = all[all.length - 1].t;
+  return {
+    span: last - all[0].t,
+    rows: async ms => all.filter(r => !ms || r.t >= last - ms),
+  };
 }
