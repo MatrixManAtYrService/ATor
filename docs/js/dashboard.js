@@ -360,13 +360,13 @@ const STEP_SERIES = (() => {
   return [
     { ...STATUS_SERIES[0], short: '' },
     { ...STATUS_SERIES[1], short: '' },
-    band('s1', '1', n(1), lerp(orange, yellow, 0), 'Critical: exactly 1 seeder'),
-    band('s2', '2', n(2), lerp(orange, yellow, 0.5), 'Critical: exactly 2 seeders'),
-    band('s3', '3', n(3), lerp(orange, yellow, 1), 'Endangered: exactly 3 seeders'),
-    band('s4', '4', n(4), lerp(yellow, green, 0.25), 'Endangered: exactly 4 seeders'),
-    band('s5', '5', n(5), lerp(yellow, green, 0.5), 'Endangered: exactly 5 seeders'),
-    band('s6_8', '6–8', '6–8 seeders', lerp(yellow, green, 0.75), 'Healthy: 6 to 8 seeders'),
-    { ...band('h9', '9+', '9+ seeders', 'var(--st-healthy)', 'Healthy: 9 or more seeders'), divider: true },
+    band('s1', n(1), n(1), lerp(orange, yellow, 0), 'Critical: exactly 1 seeder'),
+    band('s2', n(2), n(2), lerp(orange, yellow, 0.5), 'Critical: exactly 2 seeders'),
+    band('s3', n(3), n(3), lerp(orange, yellow, 1), 'Endangered: exactly 3 seeders'),
+    band('s4', n(4), n(4), lerp(yellow, green, 0.25), 'Endangered: exactly 4 seeders'),
+    band('s5', n(5), n(5), lerp(yellow, green, 0.5), 'Endangered: exactly 5 seeders'),
+    band('s6_8', '6–8 seeders', '6–8 seeders', lerp(yellow, green, 0.75), 'Healthy: 6 to 8 seeders'),
+    { ...band('h9', '9+ seeders', '9+ seeders', 'var(--st-healthy)', 'Healthy: 9 or more seeders'), divider: true },
   ];
 })();
 const STEP_GROUPS = [
