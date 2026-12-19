@@ -21,6 +21,9 @@
     </div>
     <div class="stats-wrap">
       <div class="range-controls">
+        <label class="filter-check" title="Fetch new data about a minute after each scrape (every ~15 minutes)">
+          <input type="checkbox" id="f-autorefresh" checked onchange="onAutoRefreshToggle()"> Auto-refresh
+        </label>
         <div class="range-zoom" id="range-zoom" hidden>
           <span>Zoomed to <strong id="range-zoom-label"></strong></span>
           <button type="button" id="range-zoom-out">Zoom out</button>

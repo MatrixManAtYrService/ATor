@@ -27,41 +27,52 @@ function filtersFromUrl() {
   const opt = { live_seeders: 'seeders', anna_score: 'anna', data_size_gb: 'size', change: 'change' }[sortCol];
   if (opt && [...sel.options].some(o => o.value === opt + '_' + sortDir)) sel.value = opt + '_' + sortDir;
   document.getElementById('f-transitions').checked = q.get('tr') === '1';
+  document.getElementById('f-autorefresh').checked = q.get('ar') !== '0';
 }
 function filtersToUrl() {
   const changes = {};
   for (const [k, id] of Object.entries(FILTER_KEYS)) changes[k] = document.getElementById(id).value;
   changes.sort = (sortCol === 'live_seeders' && sortDir === 'asc') ? null : sortCol + ':' + sortDir;
   changes.tr = document.getElementById('f-transitions').checked;
+  changes.ar = document.getElementById('f-autorefresh').checked ? null : '0';
   setUrlParams(changes);
 }
 const PAGE = 300;
 let shown = 0;
 let bulkSelected = [];
 
+function prepRows(rows) {
+  return rows.map(r => {
+    if (r.live_seeders <= 0 && r.live_leechers > 0) r.swarm_state = 'fragment';
+    else if (r.live_seeders > 0 && r.live_leechers > r.live_seeders) r.swarm_state = 'supply-limited';
+    else if (r.live_seeders > 0) r.swarm_state = 'stable';
+    else r.swarm_state = 'gone';
+    return r;
+  });
+}
+
+let currentStats = null;
+function showSnapshot(d) {
+  allRows = prepRows(d.rows);
+  currentStats = d.stats;
+  document.getElementById('h-total').textContent = d.stats.total.toLocaleString();
+  document.getElementById('h-time').textContent = timeAgo(d.stats.scrape_time);
+  showAsOf(d.stats.scrape_time, d.source);
+  renderTrendCharts(d.stats);
+}
+
 async function init() {
   try {
     const d = await loadSwarmData();
-    allRows = d.rows.map(r => {
-      if (r.live_seeders <= 0 && r.live_leechers > 0) r.swarm_state = 'fragment';
-      else if (r.live_seeders > 0 && r.live_leechers > r.live_seeders) r.swarm_state = 'supply-limited';
-      else if (r.live_seeders > 0) r.swarm_state = 'stable';
-      else r.swarm_state = 'gone';
-      return r;
-    });
-    const s = d.stats;
-
-    document.getElementById('h-total').textContent = s.total.toLocaleString();
-    document.getElementById('h-time').textContent = timeAgo(d.stats.scrape_time);
-    showAsOf(d.stats.scrape_time, d.source);
-    renderTrendCharts(s);
+    showSnapshot(d);
 
     const sources = [...new Set(allRows.map(r => r.source))].sort();
     const sel = document.getElementById('f-source');
     sources.forEach(src => { const o = document.createElement('option'); o.value = src; o.textContent = src; sel.appendChild(o); });
 
     filtersFromUrl();
-    window.addEventListener('hashchange', () => { filtersFromUrl(); onTransitionsToggle(); });
+    window.addEventListener('hashchange', () => { filtersFromUrl(); onTransitionsToggle(); onAutoRefreshToggle(); });
+    onAutoRefreshToggle();
 
     document.getElementById('loading').style.display = 'none';
     document.getElementById('table-wrap').style.display = '';
@@ -384,6 +395,7 @@ const STATUS_SERIES = [
   { key: 'healthy', label: 'Healthy', color: 'var(--st-healthy)' },
 ];
 
+let trendHashListener = null;
 async function renderTrendCharts(current) {
   const css = getComputedStyle(document.documentElement);
   const resolve = c => c.startsWith('var(') ? css.getPropertyValue(c.slice(4, -1)).trim() : c;
@@ -445,7 +457,9 @@ async function renderTrendCharts(current) {
     return null;
   }
   stack = readHash() || stack;
-  window.addEventListener('hashchange', () => { stack = readHash() || [preset('All', lastMs - firstMs)]; show(); });
+  if (trendHashListener) window.removeEventListener('hashchange', trendHashListener);
+  trendHashListener = () => { stack = readHash() || [preset('All', lastMs - firstMs)]; show(); };
+  window.addEventListener('hashchange', trendHashListener);
 
   async function show() {
     const view = stack[stack.length - 1];
@@ -494,11 +508,9 @@ async function parquetTrendSource(lastMs) {
   const db = await import(SITE_ROOT + 'js/db.js');
   const base = await db.parquetBase();
   if (!base) return null;
-  const T = {
-    hourly: `read_parquet('${base}status_hourly.parquet')`,
-    six: `read_parquet('${base}status_sixhourly.parquet')`,
-    daily: `read_parquet('${base}status_daily.parquet')`,
-  };
+  // ?v= ties each file to this snapshot, so a refresh never reads stale bytes.
+  const pq = name => `read_parquet('${base}${name}?v=${lastMs}')`;
+  const T = { hourly: pq('status_hourly.parquet'), six: pq('status_sixhourly.parquet'), daily: pq('status_daily.parquet') };
   const [ext] = await db.query(`select
       (select epoch_ms(min(day)::TIMESTAMP)::DOUBLE from ${T.daily}) as first_day,
       (select epoch_ms(min(ts))::DOUBLE from ${T.six}) as first_six,
@@ -509,19 +521,19 @@ async function parquetTrendSource(lastMs) {
     // Every torrent's seeders in the stored bucket containing ms (else the nearest),
     // from the finest tier holding it: { label, seeders: Map(btih -> seeders or null) }.
     async statusAt(ms) {
-      const t = `read_parquet('${base}torrents.parquet')`;
+      const t = pq('torrents.parquet');
       let b, sql, label;
       if (ms >= ext.first_hour - HOURMS) {
         [b] = await db.query(`select epoch_ms(ts)::DOUBLE t from ${T.hourly}
                               order by (epoch_ms(ts) <= ${ms} and ${ms} < epoch_ms(ts) + ${HOURMS}) desc, abs(epoch_ms(ts) - ${ms}) limit 1`);
-        sql = `select t.btih, x.seeders::DOUBLE s from read_parquet('${base}hourly.parquet') x join ${t} t using (tid)
+        sql = `select t.btih, x.seeders::DOUBLE s from ${pq('hourly.parquet')} x join ${t} t using (tid)
                where epoch_ms(x.ts) = ${b.t}`;
         label = new Date(b.t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
       } else if (ms >= ext.first_six) {
         [b] = await db.query(`select epoch_ms(ts)::DOUBLE t, strftime(ts, '%Y-%m') m from ${T.six}
                               order by (epoch_ms(ts) <= ${ms} and ${ms} < epoch_ms(ts) + ${6 * HOURMS}) desc,
                                        abs(epoch_ms(ts + interval 3 hour) - ${ms}) limit 1`);
-        sql = `select t.btih, round(x.seeders_avg)::DOUBLE s from read_parquet('${base}sixhourly/${b.m}.parquet') x
+        sql = `select t.btih, round(x.seeders_avg)::DOUBLE s from ${pq(`sixhourly/${b.m}.parquet`)} x
                join ${t} t using (tid) where epoch_ms(x.ts) = ${b.t}`;
         label = new Date(b.t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric' }) + '–' +
           new Date(b.t + 6 * HOURMS).toLocaleTimeString(undefined, { hour: 'numeric' }) + ' (average)';
@@ -529,7 +541,7 @@ async function parquetTrendSource(lastMs) {
         [b] = await db.query(`select epoch_ms(day::TIMESTAMP)::DOUBLE t, year(day)::INTEGER y from ${T.daily}
                               order by (epoch_ms(day::TIMESTAMP) <= ${ms} and ${ms} < epoch_ms(day::TIMESTAMP) + ${24 * HOURMS}) desc,
                                        abs(epoch_ms(day::TIMESTAMP + interval 12 hour) - ${ms}) limit 1`);
-        sql = `select t.btih, round(x.seeders_avg)::DOUBLE s from read_parquet('${base}daily/${b.y}.parquet') x
+        sql = `select t.btih, round(x.seeders_avg)::DOUBLE s from ${pq(`daily/${b.y}.parquet`)} x
                join ${t} t using (tid) where epoch_ms(x.day::TIMESTAMP) = ${b.t}`;
         label = new Date(b.t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) + ' (average)';
       }
@@ -606,7 +618,7 @@ async function onTransitionsToggle() {
     transitions.ready = false;
     return render();
   }
-  const key = v.from + '-' + v.to;
+  const key = v.from + '-' + v.to + '@' + transitions.lastMs;
   if (transitions.ready && transitions.key === key) return render();
   transitions.ready = false;
   const mine = ++transitions.ticket;
@@ -621,3 +633,44 @@ async function onTransitionsToggle() {
   Object.assign(transitions, { key, ready: true, fromLabel: a.label, toLabel: b ? b.label : 'now' });
   render();
 }
+
+/* Auto-refresh: check for a new snapshot about a minute after the next scrape
+   is due (~15 min after the last), then every 2 minutes until one arrives. New
+   data redraws everything; relative ranges (1D, 1W…) move with it, dragged
+   ranges stay put, and the filters stay as they are. */
+const SCRAPE_EVERY = 15 * 6e4;
+let refreshTimer = null;
+
+function scheduleRefresh() {
+  clearTimeout(refreshTimer);
+  if (!document.getElementById('f-autorefresh').checked || !currentStats) return;
+  const due = new Date(currentStats.scrape_time).getTime() + SCRAPE_EVERY + 6e4;
+  refreshTimer = setTimeout(refreshData, Math.max(2 * 6e4, due - Date.now()));
+}
+
+async function refreshData() {
+  if (document.hidden) return;  // picked up again when the tab is shown
+  try {
+    const d = await loadSwarmData();
+    if (d.stats.scrape_time > currentStats.scrape_time) {
+      const wrap = document.querySelector('.table-wrap');
+      const scroll = wrap.scrollTop;
+      showSnapshot(d);
+      render();
+      wrap.scrollTop = scroll;
+    }
+  } catch (e) {
+    console.warn('auto-refresh: could not fetch new data', e);
+  }
+  scheduleRefresh();
+}
+
+function onAutoRefreshToggle() {
+  filtersToUrl();
+  scheduleRefresh();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !document.getElementById('f-autorefresh').checked || !currentStats) return;
+  if (Date.now() > new Date(currentStats.scrape_time).getTime() + SCRAPE_EVERY + 6e4) refreshData();
+});
