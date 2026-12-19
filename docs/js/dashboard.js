@@ -11,7 +11,7 @@ function setUrlParams(changes) {
   for (const [k, v] of Object.entries(changes)) {
     if (v === null || v === undefined || v === '' || v === false) q.delete(k); else q.set(k, v === true ? '1' : v);
   }
-  const hash = q.toString().replace(/%3A/gi, ':');
+  const hash = q.toString().replace(/%3A/gi, ':').replace(/%2C/gi, ',');
   if (('#' + hash) !== (location.hash || '#'))
     history.replaceState(null, '', location.pathname + location.search + (hash ? '#' + hash : ''));
 }
@@ -28,18 +28,31 @@ function filtersFromUrl() {
   const opt = { live_seeders: 'seeders', anna_score: 'anna', data_size_gb: 'size', change: 'change' }[sortCol];
   if (opt && [...sel.options].some(o => o.value === opt + '_' + sortDir)) sel.value = opt + '_' + sortDir;
   currentTab = (q.get('tab') === 'transitions' || q.get('tr') === '1') ? 'transitions' : 'states';
-  document.getElementById('f-old').value = q.get('old') || '';
-  document.getElementById('f-new').value = q.get('new') || '';
+  setBank('f-old', q.get('old'));
+  setBank('f-new', q.get('new'));
   applyTab();
   document.getElementById('f-autorefresh').checked = q.get('ar') !== '0';
 }
+// Banks of status checkboxes (Transitions tab). In the URL: absent = all on,
+// otherwise the ones that are on, comma separated ('none' when none are).
+const bankBoxes = id => [...document.querySelectorAll('#' + id + ' input')];
+const bankValues = id => new Set(bankBoxes(id).filter(b => b.checked).map(b => b.value));
+function setBank(id, param) {
+  const on = param ? new Set(param.split(',')) : null;
+  for (const b of bankBoxes(id)) b.checked = !on || on.has(b.value);
+}
+function bankToUrl(id) {
+  const on = bankBoxes(id).filter(b => b.checked).map(b => b.value);
+  return on.length === bankBoxes(id).length ? null : on.length ? on.join(',') : 'none';
+}
+
 function filtersToUrl() {
   const changes = {};
   for (const [k, id] of Object.entries(FILTER_KEYS)) changes[k] = document.getElementById(id).value;
   changes.sort = (sortCol === 'live_seeders' && sortDir === 'asc') ? null : sortCol + ':' + sortDir;
   changes.tab = currentTab === 'transitions' ? 'transitions' : null;
-  changes.old = document.getElementById('f-old').value;
-  changes.new = document.getElementById('f-new').value;
+  changes.old = bankToUrl('f-old');
+  changes.new = bankToUrl('f-new');
   changes.tr = null;
   changes.ar = document.getElementById('f-autorefresh').checked ? null : '0';
   setUrlParams(changes);
@@ -105,13 +118,13 @@ function render() {
 
   const tr = transitionsActive();
   const trTab = currentTab === 'transitions';
-  const oldPick = document.getElementById('f-old').value;
-  const newPick = document.getElementById('f-new').value;
+  const oldPick = bankValues('f-old');
+  const newPick = bankValues('f-new');
   filtered = allRows.filter(r => {
     if (trTab) {
       // The Transitions tab has its own two filters and ignores the States ones.
       const t = tr && transitions.map.get(r.btih);
-      return !!t && t.old !== t.new && (!oldPick || t.old === oldPick) && (!newPick || t.new === newPick);
+      return !!t && t.old !== t.new && oldPick.has(t.old) && newPick.has(t.new);
     }
     if (danger && r.danger !== danger) return false;
     if (source && r.source !== source) return false;

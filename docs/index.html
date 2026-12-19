@@ -104,25 +104,23 @@
   </div>
 
   <div class="controls" id="transitions-controls" hidden>
-    <label class="picker">Old status
-    <select id="f-old" onchange="render()">
-      <option value="">All</option>
-      <option value="dead">Dead (0)</option>
-      <option value="critical">Critical (1&ndash;2)</option>
-      <option value="endangered">Endangered (3&ndash;5)</option>
-      <option value="healthy">Healthy (&gt;5)</option>
-      <option value="unknown">Unknown (not scraped)</option>
-    </select></label>
+    <fieldset class="status-bank" id="f-old">
+      <legend>Old status</legend>
+        <label class="chip"><input type="checkbox" value="dead" checked onchange="render()"><span class="badge badge-dead">dead</span></label>
+        <label class="chip"><input type="checkbox" value="critical" checked onchange="render()"><span class="badge badge-critical">critical</span></label>
+        <label class="chip"><input type="checkbox" value="endangered" checked onchange="render()"><span class="badge badge-endangered">endangered</span></label>
+        <label class="chip"><input type="checkbox" value="healthy" checked onchange="render()"><span class="badge badge-healthy">healthy</span></label>
+        <label class="chip"><input type="checkbox" value="unknown" checked onchange="render()"><span class="badge badge-unknown">unknown</span></label>
+    </fieldset>
     <span class="transition-arrow">&rarr;</span>
-    <label class="picker">New status
-    <select id="f-new" onchange="render()">
-      <option value="">All</option>
-      <option value="dead">Dead (0)</option>
-      <option value="critical">Critical (1&ndash;2)</option>
-      <option value="endangered">Endangered (3&ndash;5)</option>
-      <option value="healthy">Healthy (&gt;5)</option>
-      <option value="unknown">Unknown (not scraped)</option>
-    </select></label>
+    <fieldset class="status-bank" id="f-new">
+      <legend>New status</legend>
+        <label class="chip"><input type="checkbox" value="dead" checked onchange="render()"><span class="badge badge-dead">dead</span></label>
+        <label class="chip"><input type="checkbox" value="critical" checked onchange="render()"><span class="badge badge-critical">critical</span></label>
+        <label class="chip"><input type="checkbox" value="endangered" checked onchange="render()"><span class="badge badge-endangered">endangered</span></label>
+        <label class="chip"><input type="checkbox" value="healthy" checked onchange="render()"><span class="badge badge-healthy">healthy</span></label>
+        <label class="chip"><input type="checkbox" value="unknown" checked onchange="render()"><span class="badge badge-unknown">unknown</span></label>
+    </fieldset>
     <button class="btn" onclick="exportMagnets()"><span class="icon icon-sm icon-download"></span> Export Magnets</button>
     <button class="btn" onclick="exportCSV()"><span class="icon icon-sm icon-download"></span> Export CSV</button>
   </div>

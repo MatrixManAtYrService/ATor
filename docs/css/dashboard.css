@@ -169,4 +169,10 @@ tr.danger-healthy { border-left: 3px solid var(--green); }
 .filter-check input { margin: 0; }
 .transition-arrow { color: var(--text2); margin: 0 2px; }
 .controls[hidden] { display: none; }
-.picker { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text2); }
+.status-bank { display: inline-flex; align-items: center; gap: 4px; border: none; padding: 0; margin: 0; }
+.status-bank legend { float: left; font-size: 13px; color: var(--text2); margin-right: 6px; padding: 0; }
+.chip { cursor: pointer; display: inline-flex; }
+.chip input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.chip .badge { border: 1px solid currentColor; padding: 2px 8px; transition: opacity 0.1s; }
+.chip input:not(:checked) + .badge { opacity: 0.3; border-style: dashed; }
+.chip input:focus-visible + .badge { outline: 2px solid var(--blue); outline-offset: 1px; }
