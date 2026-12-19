@@ -103,7 +103,31 @@
     Pick a time range above &mdash; a range button, or drag across a chart &mdash; to list the torrents whose status changed between its start and end.
   </div>
 
-  <div class="controls">
+  <div class="controls" id="transitions-controls" hidden>
+    <label class="picker">Old status
+    <select id="f-old" onchange="render()">
+      <option value="">All</option>
+      <option value="dead">Dead (0)</option>
+      <option value="critical">Critical (1&ndash;2)</option>
+      <option value="endangered">Endangered (3&ndash;5)</option>
+      <option value="healthy">Healthy (&gt;5)</option>
+      <option value="unknown">Unknown (not scraped)</option>
+    </select></label>
+    <span class="transition-arrow">&rarr;</span>
+    <label class="picker">New status
+    <select id="f-new" onchange="render()">
+      <option value="">All</option>
+      <option value="dead">Dead (0)</option>
+      <option value="critical">Critical (1&ndash;2)</option>
+      <option value="endangered">Endangered (3&ndash;5)</option>
+      <option value="healthy">Healthy (&gt;5)</option>
+      <option value="unknown">Unknown (not scraped)</option>
+    </select></label>
+    <button class="btn" onclick="exportMagnets()"><span class="icon icon-sm icon-download"></span> Export Magnets</button>
+    <button class="btn" onclick="exportCSV()"><span class="icon icon-sm icon-download"></span> Export CSV</button>
+  </div>
+
+  <div class="controls" id="states-controls">
     <input type="text" class="search-box" id="f-search" placeholder="Search by name&hellip;" oninput="render()">
     <select id="f-danger" onchange="render()">
       <option value="">All Danger Levels</option>

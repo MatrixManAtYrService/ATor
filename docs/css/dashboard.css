@@ -168,3 +168,5 @@ tr.danger-healthy { border-left: 3px solid var(--green); }
 .filter-check.disabled { color: var(--text2); cursor: not-allowed; }
 .filter-check input { margin: 0; }
 .transition-arrow { color: var(--text2); margin: 0 2px; }
+.controls[hidden] { display: none; }
+.picker { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text2); }

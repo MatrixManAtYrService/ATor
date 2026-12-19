@@ -28,6 +28,8 @@ function filtersFromUrl() {
   const opt = { live_seeders: 'seeders', anna_score: 'anna', data_size_gb: 'size', change: 'change' }[sortCol];
   if (opt && [...sel.options].some(o => o.value === opt + '_' + sortDir)) sel.value = opt + '_' + sortDir;
   currentTab = (q.get('tab') === 'transitions' || q.get('tr') === '1') ? 'transitions' : 'states';
+  document.getElementById('f-old').value = q.get('old') || '';
+  document.getElementById('f-new').value = q.get('new') || '';
   applyTab();
   document.getElementById('f-autorefresh').checked = q.get('ar') !== '0';
 }
@@ -36,6 +38,8 @@ function filtersToUrl() {
   for (const [k, id] of Object.entries(FILTER_KEYS)) changes[k] = document.getElementById(id).value;
   changes.sort = (sortCol === 'live_seeders' && sortDir === 'asc') ? null : sortCol + ':' + sortDir;
   changes.tab = currentTab === 'transitions' ? 'transitions' : null;
+  changes.old = document.getElementById('f-old').value;
+  changes.new = document.getElementById('f-new').value;
   changes.tr = null;
   changes.ar = document.getElementById('f-autorefresh').checked ? null : '0';
   setUrlParams(changes);
@@ -101,13 +105,15 @@ function render() {
 
   const tr = transitionsActive();
   const trTab = currentTab === 'transitions';
+  const oldPick = document.getElementById('f-old').value;
+  const newPick = document.getElementById('f-new').value;
   filtered = allRows.filter(r => {
-    if (trTab && !tr) return false;
-    if (tr) {
-      const t = transitions.map.get(r.btih);
-      if (!t || t.old === t.new) return false;
-      if (danger && t.new !== danger) return false;
-    } else if (danger && r.danger !== danger) return false;
+    if (trTab) {
+      // The Transitions tab has its own two filters and ignores the States ones.
+      const t = tr && transitions.map.get(r.btih);
+      return !!t && t.old !== t.new && (!oldPick || t.old === oldPick) && (!newPick || t.new === newPick);
+    }
+    if (danger && r.danger !== danger) return false;
     if (source && r.source !== source) return false;
     if (type === 'content' && r.is_metadata) return false;
     if (type === 'metadata' && !r.is_metadata) return false;
@@ -695,9 +701,16 @@ function applyTab() {
   for (const name of ['states', 'transitions'])
     document.getElementById('tab-' + name).setAttribute('aria-selected', String(name === currentTab));
   document.getElementById('states-only').hidden = currentTab !== 'states';
+  document.getElementById('states-controls').hidden = currentTab !== 'states';
+  document.getElementById('transitions-controls').hidden = currentTab !== 'transitions';
 }
+let jumpFilled = false;  // States filters were filled in by a Transitions row click
 function setTab(name) {
   if (name === currentTab) return;
+  if (name === 'transitions' && jumpFilled) {
+    for (const id of Object.values(FILTER_KEYS)) document.getElementById(id).value = '';
+    jumpFilled = false;
+  }
   currentTab = name;
   applyTab();
   if (bulkSelected.length) clearBulk();
@@ -733,5 +746,6 @@ document.getElementById('tbody').addEventListener('click', e => {
   document.getElementById('f-max').value = r.data_size_gb;
   for (const id of ['f-anna-min', 'f-anna-max']) document.getElementById(id).value = '';
   setTab('states');
+  jumpFilled = true;
   document.querySelector('.tabs').scrollIntoView({ block: 'start', behavior: 'smooth' });
 });
