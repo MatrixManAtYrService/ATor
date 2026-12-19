@@ -213,6 +213,13 @@ function render() {
     return sortDir === 'asc' ? va - vb : vb - va;
   });
 
+  // Plotted torrents the States filters now hide are let go, rather than kept
+  // plotted out of sight (taking up the 8 slots).
+  if (!trTab) {
+    const shownSet = new Set(filtered.map(r => r.btih));
+    for (const b of [...plotSel.keys()]) if (!shownSet.has(b)) plotSel.delete(b);
+  }
+
   document.getElementById('count-line').textContent = tr
     ? 'Showing ' + filtered.length.toLocaleString() + ' torrents whose status changed between ' +
       transitions.fromLabel + ' and ' + transitions.toLabel

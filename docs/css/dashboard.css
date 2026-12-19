@@ -185,6 +185,7 @@ th.plot-col[hidden] { display: none; }
 .sa-legend-rows > .sa-legend-item { display: contents; }
 .sa-legend-rows > .sa-legend-item > :first-child { grid-column: 1; }
 .sa-legend-rows > .sa-legend-item > strong { text-align: right; }
+.sa-legend-rows > .sa-legend-item > .sa-swatch { justify-self: end; }
 .cohort-range { display: inline-flex; align-items: center; gap: 5px; }
 .sa-legend-hidden > :not(.legend-hide) { opacity: 0.45; }
 .legend-hide { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; color: var(--text2); cursor: pointer; }
