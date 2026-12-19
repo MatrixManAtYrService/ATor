@@ -97,11 +97,12 @@ function showAsOf(isoStr, sourceLabel) {
   asOfTimer = setInterval(paint, 60000);
 }
 
-// The "Data as of" badge, floating in the top-right corner (filled by showAsOf).
+// The top-right corner: the "Data as of" badge (filled by showAsOf) and, under
+// it, where to report bugs.
 function injectAsOf() {
-  const badge = document.createElement('span');
-  badge.id = 'as-of';
-  badge.className = 'as-of';
-  badge.hidden = true;
-  document.body.prepend(badge);
+  const corner = document.createElement('div');
+  corner.className = 'corner';
+  corner.innerHTML = '<span id="as-of" class="as-of" hidden></span>' +
+    '<a class="report-bugs" href="https://github.com/MatrixManAtYrService/ATor/issues">report bugs here</a>';
+  document.body.prepend(corner);
 }

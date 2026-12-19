@@ -14,8 +14,14 @@ a:hover { text-decoration: underline; }
 
 
 /* Data freshness badge (in the nav) */
+.corner {
+  position: fixed; top: 10px; right: 16px; z-index: 10;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
+}
+.report-bugs { font-size: 12px; color: var(--text2); padding: 0 6px; }
+.report-bugs:hover { color: var(--blue); }
 .as-of {
-  position: fixed; top: 10px; right: 16px; z-index: 10; box-shadow: 0 2px 10px #0008;
+  box-shadow: 0 2px 10px #0008;
   display: inline-flex; align-items: center; gap: 6px;
   font-size: 13px; color: var(--text); padding: 4px 10px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg); white-space: nowrap;
@@ -26,7 +32,7 @@ a:hover { text-decoration: underline; }
 .as-of.fresh { border-color: var(--green); } .as-of.fresh .as-of-dot { background: var(--green); }
 .as-of.aging { border-color: var(--yellow); } .as-of.aging .as-of-dot { background: var(--yellow); }
 .as-of.stale { border-color: var(--red); } .as-of.stale .as-of-dot { background: var(--red); }
-@media (max-width: 700px) { .as-of { position: static; margin: 8px 12px 0; } }
+@media (max-width: 700px) { .corner { position: static; margin: 8px 12px 0; } }
 
 /* Stat cards */
 .stats-grid { display: flex; gap: 8px; flex-wrap: wrap; align-items: stretch; }
