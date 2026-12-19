@@ -44,6 +44,14 @@
 .sa-grid { stroke: var(--bg3); stroke-width: 1; }
 .sa-band-label { font-size: 11px; font-weight: 600; pointer-events: none; }
 .sa-cross { stroke: var(--text); stroke-width: 1; pointer-events: none; }
+.sa-hit { cursor: crosshair; touch-action: pan-y; }
+.sa-brush { fill: var(--blue); fill-opacity: 0.18; stroke: var(--blue); stroke-width: 1; pointer-events: none; }
+.range-zoom { grid-column: 1 / -1; justify-self: end; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text2); }
+.range-zoom[hidden] { display: none; }
+.range-zoom strong { color: var(--text); }
+.range-zoom button { background: var(--bg2); color: var(--text2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+.range-zoom button:hover { color: var(--text); }
+.range-controls { grid-column: 1 / -1; display: flex; justify-content: flex-end; align-items: center; gap: 12px; flex-wrap: wrap; }
 .sa-tip { position: absolute; pointer-events: none; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 12px; box-shadow: 0 4px 12px #0008; white-space: nowrap; z-index: 2; }
 .sa-tip-time { color: var(--text2); margin-bottom: 3px; }
 .sa-tip-row { display: flex; align-items: center; gap: 6px; }

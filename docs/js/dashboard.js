@@ -335,8 +335,6 @@ async function renderTrendCharts(current) {
   const tb = n => n.toLocaleString(undefined, { maximumFractionDigits: 0 }) + ' TB';
   const lastMs = new Date(current.scrape_time).getTime();
 
-  // Each range is a query. Hourly status rows cover the last week; daily rows
-  // cover everything, so long ranges read those.
   let source;
   try {
     source = await parquetTrendSource(lastMs);
@@ -344,74 +342,107 @@ async function renderTrendCharts(current) {
     console.warn('trend charts: falling back to history.jsonl', e);
   }
   if (!source) source = await jsonlTrendSource(current);
+  const firstMs = source.first;
 
-  function paint(rows) {
-    const pts = pick => rows.map(r => ({ t: new Date(r.t), v: pick(r) }));
-    stackedArea(document.getElementById('chart-torrents'), {
-      title: 'Torrents by status', series,
-      latest: { dead: current.dead, critical: current.critical, endangered: current.endangered, healthy: current.healthy },
-      points: pts(r => ({ dead: r.dead, critical: r.critical, endangered: r.endangered, healthy: r.healthy })),
-    });
-    stackedArea(document.getElementById('chart-tb'), {
-      title: 'Data by status (TB)', series, fmt: tb,
-      latest: { dead: current.dead_tb, critical: current.critical_tb, endangered: current.endangered_tb, healthy: current.healthy_tb },
-      points: pts(r => ({ dead: r.dead_tb, critical: r.critical_tb, endangered: r.endangered_tb, healthy: r.healthy_tb })),
-    });
-  }
-
-  // Range buttons: only the ones shorter than the history we have, plus All.
+  // The view is a stack: a range button replaces it, a drag pushes onto it,
+  // "Zoom out" (or a double-click on a chart) pops it.
   const DAYMS = 864e5;
   const ranges = [['1D', DAYMS], ['1W', 7 * DAYMS], ['1M', 30 * DAYMS], ['6M', 182 * DAYMS]]
-    .filter(([, ms]) => source.span > ms).concat([['All', null]]);
+    .filter(([, ms]) => lastMs - firstMs > ms).concat([['All', lastMs - firstMs]]);
+  const preset = (label, ms) => ({ label, from: Math.max(firstMs, lastMs - ms), to: lastMs });
+  let stack = [preset('All', lastMs - firstMs)];
+
   const bar = document.getElementById('range-bar');
+  const zoom = document.getElementById('range-zoom');
   bar.textContent = '';
   const buttons = ranges.map(([label, ms]) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = label;
-    b.addEventListener('click', () => select(label, ms));
+    b.addEventListener('click', () => { stack = [preset(label, ms)]; show(); });
     bar.appendChild(b);
     return [label, b];
   });
-  let ticket = 0;
-  async function select(label, ms) {
-    for (const [l, b] of buttons) b.setAttribute('aria-pressed', String(l === label));
-    const mine = ++ticket;
-    const rows = await source.rows(ms);
-    if (mine === ticket) paint(rows);  // a later click wins
-  }
   bar.hidden = ranges.length < 2;
-  select('All', null);
+  const zoomOut = () => { if (stack.length > 1) stack.pop(); else stack = [preset('All', lastMs - firstMs)]; show(); };
+  document.getElementById('range-zoom-out').onclick = zoomOut;
+
+  const fmtEdge = (t, withTime) => new Date(t).toLocaleString(undefined, withTime
+    ? { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }
+    : { month: 'short', day: 'numeric', year: 'numeric' });
+
+  let ticket = 0;
+  async function show() {
+    const view = stack[stack.length - 1];
+    for (const [l, b] of buttons) b.setAttribute('aria-pressed', String(!view.custom && l === view.label));
+    zoom.hidden = !view.custom;
+    if (view.custom) {
+      const withTime = view.to - view.from < 3 * DAYMS;
+      document.getElementById('range-zoom-label').textContent =
+        fmtEdge(view.from, withTime) + ' – ' + fmtEdge(view.to, withTime);
+    }
+    const mine = ++ticket;
+    const rows = await source.rows(view.from, view.to);
+    if (mine !== ticket) return;  // a later click won
+    const pts = pick => rows.map(r => ({ t: new Date(r.t), span: r.span, v: pick(r) }));
+    const common = {
+      series, domain: [view.from, view.to],
+      onBrush: (from, to) => { stack.push({ label: 'custom', custom: true, from, to }); show(); },
+      onReset: zoomOut,
+    };
+    stackedArea(document.getElementById('chart-torrents'), {
+      ...common, title: 'Torrents by status',
+      latest: { dead: current.dead, critical: current.critical, endangered: current.endangered, healthy: current.healthy },
+      points: pts(r => ({ dead: r.dead, critical: r.critical, endangered: r.endangered, healthy: r.healthy })),
+    });
+    stackedArea(document.getElementById('chart-tb'), {
+      ...common, title: 'Data by status (TB)', fmt: tb,
+      latest: { dead: current.dead_tb, critical: current.critical_tb, endangered: current.endangered_tb, healthy: current.healthy_tb },
+      points: pts(r => ({ dead: r.dead_tb, critical: r.critical_tb, endangered: r.endangered_tb, healthy: r.healthy_tb })),
+    });
+  }
+  show();
 }
 
 const STATUS_COLS = 'dead::DOUBLE dead, critical::DOUBLE critical, endangered::DOUBLE endangered, healthy::DOUBLE healthy, ' +
   'dead_tb, critical_tb, endangered_tb, healthy_tb';
+const HOURMS = 36e5;
 
+// Each view is a query against the finest tier that covers it: hourly for the
+// last 7 days, 6-hourly for the last 90, daily for everything. Buckets are
+// plotted at their middle; the current (incomplete) bucket is left out and the
+// latest hourly row stands for "now". One bucket either side of the view is
+// included so the bands reach its edges.
 async function parquetTrendSource(lastMs) {
   const db = await import(SITE_ROOT + 'js/db.js');
   const base = await db.parquetBase();
   if (!base) return null;
-  const hourly = `read_parquet('${base}status_hourly.parquet')`;
-  const daily = `read_parquet('${base}status_daily.parquet')`;
-  const [ext] = await db.query(`select epoch_ms(min(day)::TIMESTAMP)::DOUBLE as first,
-      (select epoch_ms(min(ts))::DOUBLE from ${hourly}) as first_hour from ${daily}`);
+  const T = {
+    hourly: `read_parquet('${base}status_hourly.parquet')`,
+    six: `read_parquet('${base}status_sixhourly.parquet')`,
+    daily: `read_parquet('${base}status_daily.parquet')`,
+  };
+  const [ext] = await db.query(`select
+      (select epoch_ms(min(day)::TIMESTAMP)::DOUBLE from ${T.daily}) as first_day,
+      (select epoch_ms(min(ts))::DOUBLE from ${T.six}) as first_six,
+      (select epoch_ms(min(ts))::DOUBLE from ${T.hourly}) as first_hour`);
+  const latestHourly = `(select epoch_ms(ts)::DOUBLE t, 0::DOUBLE span, ${STATUS_COLS} from ${T.hourly} order by ts desc limit 1)`;
   return {
-    span: lastMs - ext.first,
-    rows(ms) {
-      const from = ms ? lastMs - ms : -Infinity;
-      if (ms && from >= ext.first_hour) {
-        return db.query(`select epoch_ms(ts)::DOUBLE t, ${STATUS_COLS} from ${hourly}
-                         where epoch_ms(ts) >= ${from} order by ts`);
+    first: ext.first_day,
+    rows(from, to) {
+      const len = to - from;
+      let sql;
+      if (from >= ext.first_hour - HOURMS && len <= 8 * 864e5) {
+        sql = `select epoch_ms(ts)::DOUBLE t, 0::DOUBLE span, ${STATUS_COLS} from ${T.hourly}`;
+        return db.query(`select * from (${sql}) where t between ${from - HOURMS} and ${to + HOURMS} order by t`);
       }
-      // Complete days, each at its noon, then the latest hourly row as "now"
-      // (today's daily row is a partial-day average, which would skew the end).
-      return db.query(`select * from (
-          select epoch_ms(day::TIMESTAMP + interval 12 hour)::DOUBLE t, ${STATUS_COLS} from ${daily}
-          where day < (select max(ts)::DATE from ${hourly})
-            and epoch_ms(day::TIMESTAMP + interval 1 day) > ${isFinite(from) ? from : 0}
-          union all
-          (select epoch_ms(ts)::DOUBLE t, ${STATUS_COLS} from ${hourly} order by ts desc limit 1)
-        ) order by t`);
+      const [bucket, q] = (from >= ext.first_six && len <= 120 * 864e5)
+        ? [6 * HOURMS, `select epoch_ms(ts + interval 3 hour)::DOUBLE t, ${6 * HOURMS}::DOUBLE span, ${STATUS_COLS} from ${T.six}
+             where ts < (select time_bucket(interval 6 hour, max(ts)) from ${T.hourly})`]
+        : [24 * HOURMS, `select epoch_ms(day::TIMESTAMP + interval 12 hour)::DOUBLE t, ${24 * HOURMS}::DOUBLE span, ${STATUS_COLS} from ${T.daily}
+             where day < (select max(ts)::DATE from ${T.hourly})`];
+      return db.query(`select * from (${q} union all ${latestHourly})
+                       where t between ${from - bucket} and ${to + bucket} order by t`);
     },
   };
 }
@@ -423,10 +454,15 @@ async function jsonlTrendSource(current) {
     rows = h.text.split('\n').filter(l => l.trim()).map(l => JSON.parse(l));
   } catch (e) { /* no history: draw from the current snapshot alone */ }
   if (!rows.length || rows[rows.length - 1].scrape_time < current.scrape_time) rows.push(current);
-  const all = rows.map(r => ({ ...r, t: new Date(r.scrape_time).getTime() }));
-  const last = all[all.length - 1].t;
+  const all = rows.map(r => ({ ...r, t: new Date(r.scrape_time).getTime(), span: 0 }));
   return {
-    span: last - all[0].t,
-    rows: async ms => all.filter(r => !ms || r.t >= last - ms),
+    first: all[0].t,
+    // One sample either side of the view, so the bands reach its edges.
+    rows: async (from, to) => {
+      const i = Math.max(0, all.findIndex(r => r.t >= from) - 1);
+      let j = all.findIndex(r => r.t > to);
+      j = j < 0 ? all.length : j + 1;
+      return all.slice(i, j);
+    },
   };
 }

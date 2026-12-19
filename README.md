@@ -94,7 +94,7 @@ dashboard:              R2 public URL  →  fallback: upstream data branch (6-ho
 
 - `helper/live.py` runs upstream's own `scrape_swarm.py` and `generate_json.py` unchanged, so the ranking is identical to upstream's. It doesn't publish a scrape that covered fewer than 90% of torrents, so a bad run never replaces good data.
 - Visitors read a static file from R2. They never contact the seedbox, so traffic doesn't cause extra scrapes or reveal the box's address.
-- Each cycle also updates a history store (`helper/store.py`, a DuckDB file on the seedbox) and publishes it as Parquet: per-torrent and per-status, **hourly for the last 7 days and daily before that**. The dashboard's charts query these files in the browser with DuckDB-WASM, reading only the byte ranges they need; each zoom level is a different query, which is also what per-torrent drill-downs will use.
+- Each cycle also updates a history store (`helper/store.py`, a DuckDB file on the seedbox) and publishes it as Parquet: per-torrent and per-status, **hourly for the last 7 days, 6-hourly for the last 90, and daily for everything**. The dashboard's charts query these files in the browser with DuckDB-WASM, reading only the byte ranges they need; each zoom level is a different query, which is also what per-torrent drill-downs will use.
 - The trends page reads `history.jsonl` from the same bucket. It was seeded with upstream's history, so the charts continue from where upstream's left off.
 
 ### Running it yourself

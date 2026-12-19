@@ -30,7 +30,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "helper"))
-from store import HOURLY_DAYS, Store  # noqa: E402
+from store import HOURLY_DAYS, SIXHOURLY_DAYS, Store  # noqa: E402
 
 SOURCES = ["libgen_rs_non_fic", "libgen_rs_fic", "libgen_li_fic", "zlib", "ia", "duxiu",
            "upload", "aa_magazines", "scihub", "nexusstc", "worldcat", "hathitrust"]
@@ -57,6 +57,7 @@ def build(store, days, total):
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     start = now - timedelta(days=days)
     cut = datetime(now.year, now.month, now.day) - timedelta(days=HOURLY_DAYS)
+    six_cut = datetime(now.year, now.month, now.day) - timedelta(days=SIXHOURLY_DAYS)
     c.execute(f"""create table params as
         select tid,
           case when a < 0.42 then 0 when a < 0.72 then 1 + (b * 2)::INT
@@ -82,6 +83,18 @@ def build(store, days, total):
                    least(1, greatest(0, epoch(d.day + interval 12 hour) - epoch(?::TIMESTAMP)) / {span}) as p
             from (select unnest(range(?::DATE::TIMESTAMP, ?::DATE::TIMESTAMP, interval 1 day))::DATE as day) d, params prm))""",
               [start, start.date(), cut.date()])
+    # 6-hourly rows between the 90-day and 7-day cutoffs, each at its bucket's middle.
+    six_from = max(six_cut, start.replace(hour=start.hour // 6 * 6, minute=0, second=0, microsecond=0))
+    c.execute(f"""insert into sixhourly
+        select b, tid, greatest(0, lvl - (case when {u('tid', 'epoch(b)', "'mn'")} < 0.4 then 1 else 0 end)),
+               lvl, lvl + (case when lvl >= 3 then 1 else 0 end),
+               ({u('tid', 'epoch(b)', "'l'")} * 12)::INT, (gain * 30 * p)::INT + 1
+        from (select b, tid, s0, gain, p, {LEVEL.format(cycle='true')} as lvl from (
+            select s.b, s.b + interval 3 hour as t, prm.*,
+                   least(1, greatest(0, epoch(s.b + interval 3 hour) - epoch(?::TIMESTAMP)) / {span}) as p
+            from (select unnest(range(?::TIMESTAMP, ?::TIMESTAMP, interval 6 hour)) as b) s, params prm))""",
+              [start, six_from, cut])
+
     # Hourly rows inside the window.
     c.execute(f"""insert into hourly
         select t, tid, lvl, ({u('tid', 'epoch(t)', "'l'")} * 12)::INT, (gain * 30 * p)::INT + 1
@@ -103,6 +116,7 @@ def build(store, days, total):
               round(sum(size_gb) / 1024, 1){extra}
             from {table} join torrents using (tid) group by 1"""
     c.execute("insert into status_hourly " + status_select("ts", "seeders", "hourly"))
+    c.execute("insert into status_sixhourly " + status_select("ts", "round(seeders_avg)", "sixhourly", ", 6"))
     c.execute("insert into status_daily " + status_select("day", "round(seeders_avg)", "daily", ", 24"))
     store.compact(now)
 

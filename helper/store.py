@@ -3,22 +3,27 @@ History store: a local DuckDB file holding the swarm's history, exported to
 Parquet for the dashboard (which queries it with DuckDB-WASM over HTTP range
 requests).
 
-Retention: hourly for the last 7 full days, daily before that.
+Retention: hourly for the last 7 full days, 6-hourly for the last 90 days,
+daily for everything.
 
 Tables (all times UTC):
   torrents        tid, btih, name, source, grp, size_gb, is_metadata
-  hourly          ts, tid, seeders, leechers, completed       (last 7 full days + today)
-  daily           day, tid, seeders_min/avg/max, leechers_avg, completed_max
-  status_hourly   ts, total, scraped, dead..healthy, dead_tb..healthy_tb, total_tb
-  status_daily    day, (same, each the day's average of its hourly rows), samples
+  hourly            ts, tid, seeders, leechers, completed       (last 7 full days + today)
+  sixhourly         ts, tid, seeders_min/avg/max, leechers_avg, completed_max   (90 days)
+  daily             day, tid, (same as sixhourly)
+  status_hourly     ts, total, scraped, dead..healthy, dead_tb..healthy_tb, total_tb
+  status_sixhourly  ts, (same, each the bucket's average of its hourly rows), samples
+  status_daily      day, (same), samples
 
-A day's daily row is recomputed from hourly rows for as long as those exist,
-so today's row is a running average; once a day's hourly rows are pruned its
-daily row is frozen.
+6-hour buckets start at 00, 06, 12 and 18 UTC; ts is the bucket's start. A
+bucket's or day's row is recomputed from hourly rows for as long as those
+exist, so the current one is a running average; once its hourly rows are
+pruned it is frozen.
 
 Exported layout (paths relative to the bucket root):
-  torrents.parquet, hourly.parquet, status_hourly.parquet, status_daily.parquet,
-  daily/<year>.parquet
+  torrents.parquet, hourly.parquet,
+  status_hourly.parquet, status_sixhourly.parquet, status_daily.parquet,
+  sixhourly/<yyyy-mm>.parquet, daily/<year>.parquet
 Per-torrent files are sorted by (tid, time) so one torrent's history is a
 small contiguous range.
 """
@@ -34,6 +39,7 @@ STATUS = ["dead", "critical", "endangered", "healthy"]
 COUNT_COLS = ["total", "scraped"] + STATUS
 TB_COLS = [f"{s}_tb" for s in STATUS] + ["total_tb"]
 HOURLY_DAYS = 7
+SIXHOURLY_DAYS = 90
 
 SCHEMA = f"""
 create sequence if not exists tid_seq start 1;
@@ -43,12 +49,18 @@ create table if not exists torrents (
 create table if not exists hourly (
   ts TIMESTAMP, tid INTEGER, seeders INTEGER, leechers INTEGER, completed INTEGER,
   primary key (ts, tid));
+create table if not exists sixhourly (
+  ts TIMESTAMP, tid INTEGER, seeders_min INTEGER, seeders_avg DOUBLE, seeders_max INTEGER,
+  leechers_avg DOUBLE, completed_max INTEGER, primary key (ts, tid));
 create table if not exists daily (
   day DATE, tid INTEGER, seeders_min INTEGER, seeders_avg DOUBLE, seeders_max INTEGER,
   leechers_avg DOUBLE, completed_max INTEGER, primary key (day, tid));
 create table if not exists status_hourly (
   ts TIMESTAMP primary key, {', '.join(c + ' INTEGER' for c in COUNT_COLS)},
   {', '.join(c + ' DOUBLE' for c in TB_COLS)});
+create table if not exists status_sixhourly (
+  ts TIMESTAMP primary key, {', '.join(c + ' INTEGER' for c in COUNT_COLS)},
+  {', '.join(c + ' DOUBLE' for c in TB_COLS)}, samples INTEGER);
 create table if not exists status_daily (
   day DATE primary key, {', '.join(c + ' INTEGER' for c in COUNT_COLS)},
   {', '.join(c + ' DOUBLE' for c in TB_COLS)}, samples INTEGER);
@@ -107,17 +119,22 @@ class Store:
     def compact(self, now=None):
         """Recompute daily rows from whatever hourly rows exist, then prune hourly."""
         now = now or datetime.now(timezone.utc).replace(tzinfo=None)
-        cutoff = datetime(now.year, now.month, now.day) - timedelta(days=HOURLY_DAYS)
+        today = datetime(now.year, now.month, now.day)
+        cutoff = today - timedelta(days=HOURLY_DAYS)
+        six_cutoff = today - timedelta(days=SIXHOURLY_DAYS)
         c = self.con
-        c.execute("""insert or replace into daily
-            select ts::DATE, tid, min(seeders), avg(seeders), max(seeders), avg(leechers), max(completed)
-            from hourly group by all""")
+        six = "time_bucket(interval 6 hour, ts)"
+        per_torrent = "min(seeders), avg(seeders), max(seeders), avg(leechers), max(completed)"
+        c.execute(f"insert or replace into sixhourly select {six}, tid, {per_torrent} from hourly group by all")
+        c.execute(f"insert or replace into daily select ts::DATE, tid, {per_torrent} from hourly group by all")
         avgs = ", ".join([f"round(avg({col}))::INTEGER" for col in COUNT_COLS] +
                          [f"round(avg({col}), 1)" for col in TB_COLS])
-        c.execute(f"""insert or replace into status_daily
-            select ts::DATE, {avgs}, count(*) from status_hourly group by all""")
+        c.execute(f"insert or replace into status_sixhourly select {six}, {avgs}, count(*) from status_hourly group by all")
+        c.execute(f"insert or replace into status_daily select ts::DATE, {avgs}, count(*) from status_hourly group by all")
         c.execute("delete from hourly where ts < ?", [cutoff])
         c.execute("delete from status_hourly where ts < ?", [cutoff])
+        c.execute("delete from sixhourly where ts < ?", [six_cutoff])
+        c.execute("delete from status_sixhourly where ts < ?", [six_cutoff])
 
     # -- exporting -----------------------------------------------------------
 
@@ -137,7 +154,19 @@ class Store:
         copy("select * from torrents order by tid", "torrents.parquet")
         copy("select * from hourly order by tid, ts", "hourly.parquet")
         copy("select * from status_hourly order by ts", "status_hourly.parquet")
+        copy("select * from status_sixhourly order by ts", "status_sixhourly.parquet")
         copy("select * from status_daily order by day", "status_daily.parquet")
+        (out / "sixhourly").mkdir(exist_ok=True)
+        months = [r[0] for r in self.con.execute(
+            "select distinct strftime(ts, '%Y-%m') from sixhourly order by 1").fetchall()]
+        for f in (out / "sixhourly").glob("*.parquet"):  # months that aged out
+            if f.stem not in months:
+                f.unlink()
+        recent_month = (datetime.now(timezone.utc) - timedelta(days=HOURLY_DAYS + 1)).strftime("%Y-%m")
+        for m in months:
+            if all_years or m >= recent_month or not (out / "sixhourly" / f"{m}.parquet").exists():
+                copy(f"select * from sixhourly where strftime(ts, '%Y-%m') = '{m}' order by tid, ts",
+                     f"sixhourly/{m}.parquet")
         years = [r[0] for r in self.con.execute(
             "select distinct year(day) from daily order by 1").fetchall()]
         recent = (datetime.now(timezone.utc) - timedelta(days=HOURLY_DAYS + 1)).year

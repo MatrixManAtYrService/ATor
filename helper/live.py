@@ -140,8 +140,13 @@ def publish_parquet(s3, bucket):
             "ContentType": "application/vnd.apache.parquet", "CacheControl": "public, max-age=60"})
         sent[rel] = digest
         changed += 1
+    removed = [rel for rel in sent if not (EXPORT / rel).exists()]  # aged out of retention
+    for rel in removed:
+        s3.delete_object(Bucket=bucket, Key=rel)
+        del sent[rel]
     UPLOADED.write_text(json.dumps(sent))
-    log(f"parquet: {changed} of {len(written)} files changed and uploaded")
+    log(f"parquet: {changed} of {len(written)} files changed and uploaded"
+        + (f", {len(removed)} removed" if removed else ""))
 
 
 def write_status(**kw):
