@@ -178,7 +178,6 @@ function render() {
       transitions.fromLabel + ' and ' + transitions.toLabel
     : trTab ? (transitions.view ? 'Comparing statuses at the start and end of the range…' : '')
     : 'Showing ' + filtered.length.toLocaleString() + ' of ' + allRows.length.toLocaleString() + ' torrents';
-  document.getElementById('transitions-note').hidden = !(trTab && !transitions.view);
   document.getElementById('th-old-status').hidden = !tr;
   document.getElementById('th-status-label').textContent = tr ? 'New status' : 'Status';
   filtersToUrl();
@@ -629,6 +628,13 @@ async function jsonlTrendSource(current) {
    now), keeping only the torrents whose status differs. */
 const transitions = { view: null, lastMs: 0, source: null, map: new Map(), key: '', ready: false, ticket: 0,
   fromLabel: '', toLabel: '' };
+// 1d 2h 45m (zero parts left out; at least minutes)
+function fmtInterval(ms) {
+  let m = Math.round(ms / 6e4);
+  const d = Math.floor(m / 1440); m -= d * 1440;
+  const h = Math.floor(m / 60); m -= h * 60;
+  return [d && d + 'd', h && h + 'h', (m || (!d && !h)) && m + 'm'].filter(Boolean).join(' ');
+}
 const statusOf = s => (s === null || s === undefined || s < 0) ? 'unknown'
   : s === 0 ? 'dead' : s <= 2 ? 'critical' : s <= 5 ? 'endangered' : 'healthy';
 
@@ -639,11 +645,16 @@ function transitionsActive() {
 function setTrendView(view, lastMs, source) {
   const can = !!(source && source.statusAt);
   Object.assign(transitions, { view: can ? view : null, lastMs, source });
+  // The Transitions tab compares a range's start and end, so it needs one.
   const tab = document.getElementById('tab-transitions');
-  tab.disabled = !can;
-  tab.title = can ? 'Torrents whose status changed during the selected time range'
-    : 'Needs the history store, which this data source does not have';
-  if (!can && currentTab === 'transitions') { currentTab = 'states'; applyTab(); }
+  const on = can && !!view;
+  tab.disabled = !on;
+  tab.textContent = 'Transitions (' + (on ? 'selected interval: ' + fmtInterval(view.to - view.from)
+    : 'select a time interval') + ')';
+  tab.title = !can ? 'Needs the history store, which this data source does not have'
+    : on ? 'Torrents whose status changed during the selected time range'
+    : 'Pick a time range above (a range button, or drag across a chart)';
+  if (!on && currentTab === 'transitions') { currentTab = 'states'; applyTab(); }
   onTransitionsToggle();
 }
 

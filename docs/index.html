@@ -52,7 +52,7 @@
 
   <div class="tabs" role="tablist" aria-label="Table view">
     <button type="button" role="tab" id="tab-states" aria-selected="true" onclick="setTab('states')">States</button>
-    <button type="button" role="tab" id="tab-transitions" aria-selected="false" onclick="setTab('transitions')">Transitions</button>
+    <button type="button" role="tab" id="tab-transitions" aria-selected="false" onclick="setTab('transitions')" disabled>Transitions (select a time interval)</button>
   </div>
 
   <div class="states-only" id="states-only">
@@ -97,10 +97,6 @@
         </div>
       </div>
     </div>
-  </div>
-
-  <div class="tab-note" id="transitions-note" hidden>
-    Pick a time range above &mdash; a range button, or drag across a chart &mdash; to list the torrents whose status changed between its start and end.
   </div>
 
   <div class="controls" id="transitions-controls" hidden>
