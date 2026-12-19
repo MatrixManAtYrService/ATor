@@ -30,7 +30,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "helper"))
-from store import HOURLY_DAYS, LONG_TERM_DAYS, SIXHOURLY_DAYS, Store  # noqa: E402
+from store import HOURLY_DAYS, SIXHOURLY_DAYS, Store  # noqa: E402
 
 SOURCES = ["libgen_rs_non_fic", "libgen_rs_fic", "libgen_li_fic", "zlib", "ia", "duxiu",
            "upload", "aa_magazines", "scihub", "nexusstc", "worldcat", "hathitrust"]
@@ -60,12 +60,16 @@ def build(store, days, total):
     six_cut = datetime(now.year, now.month, now.day) - timedelta(days=SIXHOURLY_DAYS)
     c.execute(f"""create table params as
         select tid,
-          case when a < 0.42 then 0 when a < 0.72 then 1 + (b * 2)::INT
+          case when a < 0.28 then 0 when a < 0.42 then 1 + (b * 3)::INT
+               when a < 0.72 then 1 + (b * 2)::INT
                when a < 0.96 then 3 + (b * 3)::INT else 6 + (b * 40)::INT end as s0,
-          case when d < 0.12 then -(d * 40) else pow(g, 3) * 12 end as gain
+          -- 0.28-0.42 fade out: seeded at first, at 0 from somewhere in the
+          -- year on (incomplete, transient); the rest as before
+          case when a >= 0.28 and a < 0.42 then -(1 + (b * 3)::INT) / (0.1 + 0.85 * d)
+               when d < 0.12 then -(d * 40) else pow(g, 3) * 12 end as gain
         from (select range + 1 as tid from range({total})),
         lateral (select {u('tid', "'a'")} a, {u('tid', "'b'")} b, {u('tid', "'g'")} g, {u('tid', "'d'")} d)""")
-    c.execute(f"""insert into torrents
+    c.execute(f"""insert into torrents (tid, btih, name, source, grp, size_gb, is_metadata)
         select tid, substr(sha256('fake-' || tid), 1, 40),
           'fake_' || list_element(?, (hash(tid, 'src') % {len(SOURCES)})::INT + 1) || '_' || lpad(tid::VARCHAR, 5, '0') || '.torrent',
           list_element(?, (hash(tid, 'src2') % {len(SOURCES)})::INT + 1), 'fake',
@@ -130,11 +134,19 @@ def build(store, days, total):
               from ({' union all '.join(tl)}))) r
           where r.z and r.k = x.{key}::TIMESTAMP and r.tid = x.tid""")
 
+    # When each torrent was first seen with a seeder, in any tier (null: never).
+    c.execute("""update torrents t set first_seeded = f.first_ts from (
+        select tid, min(t) first_ts from (
+          select tid, day::TIMESTAMP t from daily where round(seeders_avg) > 0
+          union all select tid, ts from sixhourly where round(seeders_avg) > 0
+          union all select tid, ts from hourly where seeders > 0) group by tid) f
+      where f.tid = t.tid""")
+
     # Aggregates, by the same thresholds generate_json uses, with 0 seeders split
-    # as the store splits it (at: the bucket's last hour).
+    # as the store splits it: long term if never seen with a seeder by then.
     def status_select(time_col, seeders, table, at, extra=""):  # extra: trailing columns, named
-        long = f"({seeders} = 0 and zero_since <= {at} - interval {LONG_TERM_DAYS} day)"
-        lapsed = f"({seeders} = 0 and not {long})"
+        long = f"({seeders} = 0 and (first_seeded is null or first_seeded > {at}))"
+        lapsed = f"({seeders} = 0 and first_seeded <= {at})"
         conds = [("dead", long), ("lapsed", lapsed), ("critical", f"{seeders} between 1 and 2"),
                  ("endangered", f"{seeders} between 3 and 5"), ("healthy", f"{seeders} > 5")]
         return f"""select {time_col} as "{time_col}", count(*) total, count({seeders}) scraped,
@@ -143,8 +155,8 @@ def build(store, days, total):
               round(sum(size_gb) / 1024, 1) total_tb{extra}
             from {table} join torrents using (tid) group by 1"""
     c.execute("insert into status_hourly by name " + status_select("ts", "seeders", "hourly", "ts", ", least(any_value(ts) + interval 57 minute, '" + now.strftime('%Y-%m-%d %H:%M:%S') + "'::TIMESTAMP) scraped_at"))
-    c.execute("insert into status_sixhourly by name " + status_select("ts", "round(seeders_avg)", "sixhourly", "ts + interval 5 hour", ", 6 samples"))
-    c.execute("insert into status_daily by name " + status_select("day", "round(seeders_avg)", "daily", "day + interval 23 hour", ", 24 samples"))
+    c.execute("insert into status_sixhourly by name " + status_select("ts", "round(seeders_avg)", "sixhourly", "ts", ", 6 samples"))
+    c.execute("insert into status_daily by name " + status_select("day", "round(seeders_avg)", "daily", "day::TIMESTAMP", ", 24 samples"))
     store.compact(now)
 
 
@@ -156,10 +168,10 @@ def snapshot(store):
         select t.btih, t.name, t.grp, t.source, t.size_gb, t.is_metadata,
                coalesce(p.seeders, h.seeders), coalesce(p.leechers, h.leechers),
                h.seeders, h.leechers, h.completed, coalesce(p.seeders, h.seeders),
-               h.seeders = 0 and h.zero_since <= h.ts - to_days(?::INTEGER)
+               h.seeders = 0 and t.first_seeded is null
         from hourly h join torrents t using (tid)
         left join hourly p on p.tid = h.tid and p.ts = h.ts - interval 1 hour
-        where h.ts = ?""", [LONG_TERM_DAYS, last]).fetchall()
+        where h.ts = ?""", [last]).fetchall()
     out = []
     for (btih, name, grp, source, size, meta, os_, ol, s, l, comp, prev, long_term) in rows:
         danger = ("dead" if long_term else "lapsed") if s == 0 else "critical" if s <= 2 else "endangered" if s <= 5 else "healthy"
@@ -176,7 +188,6 @@ def snapshot(store):
     stats = dict(zip(cols, c.execute("select * from status_hourly where ts = ?", [last]).fetchall()[0]))
     stats.pop("ts")
     stats.pop("scraped_at", None)
-    stats["long_term_days"] = LONG_TERM_DAYS
     stats["scrape_time"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     return {"rows": out, "stats": stats}
 

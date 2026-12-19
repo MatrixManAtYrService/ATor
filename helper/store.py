@@ -7,7 +7,8 @@ Retention: hourly for the last 7 full days, 6-hourly for the last 90 days,
 daily for everything.
 
 Tables (all times UTC):
-  torrents        tid, btih, name, source, grp, size_gb, is_metadata
+  torrents        tid, btih, name, source, grp, size_gb, is_metadata,
+                    first_seeded (the first hour it was seen with a seeder; null: never)
   hourly            ts, tid, seeders, leechers, completed, zero_since   (last 7 full days + today)
   sixhourly         ts, tid, seeders_min/avg/max, leechers_avg, completed_max, zero_since   (90 days)
   daily             day, tid, (same as sixhourly)
@@ -16,12 +17,12 @@ Tables (all times UTC):
   status_sixhourly  ts, (same, each the bucket's average of its hourly rows), samples
   status_daily      day, (same), samples
 
-Incomplete torrents (0 seeders) are split in two. zero_since is the hour a
+Incomplete torrents (0 seeders) are split in two: 'dead' (incomplete, long
+term) if it has never been seen with a seeder, as far back as history goes,
+and 'lapsed' (incomplete, transient) if it has. zero_since is the hour a
 torrent's current run at 0 seeders was first seen (null while it has seeders;
-a failed scrape doesn't end a run); in a 6-hour or daily row it is the bucket's
-last hour's. A torrent seen at 0 for LONG_TERM_DAYS or more is 'dead'
-(incomplete, long term); one at 0 for less, including one whose run began
-before history did, is 'lapsed' (incomplete, transient).
+a failed scrape doesn't end a run); in a 6-hourly or daily row it is the
+bucket's last hour's.
 
 History begins with the first scrape ingested: every row, per torrent or per
 status, comes from the same snapshots, and compact() keeps each status tier
@@ -51,7 +52,6 @@ from pathlib import Path
 import duckdb
 
 STATUS = ["dead", "lapsed", "critical", "endangered", "healthy"]  # dead: incomplete, long term; lapsed: transient
-LONG_TERM_DAYS = 7
 COUNT_COLS = ["total", "scraped"] + STATUS
 TB_COLS = [f"{s}_tb" for s in STATUS] + ["total_tb"]
 HOURLY_DAYS = 7
@@ -61,7 +61,7 @@ SCHEMA = f"""
 create sequence if not exists tid_seq start 1;
 create table if not exists torrents (
   tid INTEGER primary key, btih VARCHAR unique, name VARCHAR, source VARCHAR,
-  grp VARCHAR, size_gb DOUBLE, is_metadata BOOLEAN);
+  grp VARCHAR, size_gb DOUBLE, is_metadata BOOLEAN, first_seeded TIMESTAMP);
 create table if not exists hourly (
   ts TIMESTAMP, tid INTEGER, seeders INTEGER, leechers INTEGER, completed INTEGER,
   zero_since TIMESTAMP, primary key (ts, tid));
@@ -113,13 +113,27 @@ class Store:
                                  over (partition by tid order by ts) run from hourly)
                         where seeders = 0) r
                       where h.ts = r.ts and h.tid = r.tid""")
+        if "first_seeded" not in self._columns("torrents"):
+            c.execute("alter table torrents add column first_seeded TIMESTAMP")
+            c.execute("""update torrents t set first_seeded = h.first_ts from (
+                select tid, min(ts) first_ts from hourly where seeders > 0 group by tid) h where h.tid = t.tid""")
         for t in ("status_hourly", "status_sixhourly", "status_daily"):
             if "lapsed" not in self._columns(t):
-                # Before the split every incomplete torrent was 'dead'; none can
-                # have been seen at 0 for long, so they were all transient.
+                # Before the split every incomplete torrent was 'dead'. Where the
+                # hour's per-torrent rows still exist, split them properly;
+                # elsewhere there's nothing to tell them apart by.
                 c.execute(f"alter table {t} add column lapsed INTEGER")
                 c.execute(f"alter table {t} add column lapsed_tb DOUBLE")
-                c.execute(f"update {t} set lapsed = dead, lapsed_tb = dead_tb, dead = 0, dead_tb = 0")
+                c.execute(f"update {t} set lapsed = 0, lapsed_tb = 0")
+                if t == "status_hourly":  # the coarser tiers are recomputed from it by compact()
+                    c.execute("""update status_hourly s set dead = x.dead, lapsed = x.lapsed, dead_tb = x.dead_tb, lapsed_tb = x.lapsed_tb
+                        from (select h.ts,
+                                count(*) filter (h.seeders = 0 and (t.first_seeded is null or t.first_seeded > h.ts)) dead,
+                                count(*) filter (h.seeders = 0 and t.first_seeded <= h.ts) lapsed,
+                                round(coalesce(sum(t.size_gb) filter (h.seeders = 0 and (t.first_seeded is null or t.first_seeded > h.ts)), 0) / 1024, 1) dead_tb,
+                                round(coalesce(sum(t.size_gb) filter (h.seeders = 0 and t.first_seeded <= h.ts), 0) / 1024, 1) lapsed_tb
+                              from hourly h join torrents t using (tid) group by h.ts) x
+                        where s.ts = x.ts""")
 
     # -- writing -------------------------------------------------------------
 
@@ -136,9 +150,10 @@ class Store:
         """A generate_json swarm_triage.json: per-torrent counts plus its stats.
 
         generate_json calls every torrent at 0 seeders 'dead'; this splits them
-        into dead (long term) and lapsed (transient). Returns the snapshot's
-        stats with the split applied and the set of btihs that are dead (long
-        term); the caller relabels the other 'dead' rows 'lapsed'.
+        into dead (long term: never seen with a seeder) and lapsed (transient:
+        seen with one before). Returns the snapshot's stats with the split
+        applied and the set of btihs that are dead (long term); the caller
+        relabels the other 'dead' rows 'lapsed'.
         """
         snap = json.loads(Path(snapshot_path).read_text())
         ts = parse_ts(snap["stats"]["scrape_time"])
@@ -161,7 +176,7 @@ class Store:
                 'live_leechers': 'INTEGER', 'live_completed': 'INTEGER'})""", [tmp])
         finally:
             os.unlink(tmp)
-        c.execute("""insert into torrents
+        c.execute("""insert into torrents (tid, btih, name, source, grp, size_gb, is_metadata)
             select nextval('tid_seq'), btih, name, source, "group", data_size_gb, is_metadata
             from snap where btih not in (select btih from torrents)""")
         hour = ts.replace(minute=0, second=0, microsecond=0)
@@ -173,9 +188,10 @@ class Store:
             from snap s join torrents t using (btih)
             left join (select tid, arg_max_null(zero_since, ts) zero_since from hourly where ts < ? group by tid) p
               on p.tid = t.tid""", [hour, hour, hour])
-        long_term = {r[0] for r in c.execute(f"""select t.btih from hourly h join torrents t using (tid)
-            where h.ts = ? and h.seeders = 0 and h.zero_since <= ? - interval {LONG_TERM_DAYS} day""",
-            [hour, hour]).fetchall()}
+        c.execute("""update torrents t set first_seeded = ? from hourly h
+            where h.tid = t.tid and h.ts = ? and h.seeders > 0 and t.first_seeded is null""", [hour, hour])
+        long_term = {r[0] for r in c.execute("""select t.btih from hourly h join torrents t using (tid)
+            where h.ts = ? and h.seeders = 0 and t.first_seeded is null""", [hour]).fetchall()}
         stats = dict(snap["stats"])
         sizes = {r["btih"]: r.get("data_size_gb") or 0 for r in snap["rows"] if r.get("danger") == "dead"}
         n_zero, tb_zero = stats.get("dead", len(sizes)), stats.get("dead_tb", sum(sizes.values()) / 1024)
@@ -183,7 +199,6 @@ class Store:
         stats["dead_tb"] = round(sum(sizes.get(b, 0) for b in long_term) / 1024, 1)
         stats["lapsed"] = n_zero - stats["dead"]
         stats["lapsed_tb"] = round(tb_zero - stats["dead_tb"], 1)
-        stats["long_term_days"] = LONG_TERM_DAYS
         self.add_status(stats)
         return stats, long_term
 
