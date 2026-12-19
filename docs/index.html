@@ -43,7 +43,7 @@
   <div class="controls" id="transitions-controls" hidden>
     <fieldset class="status-bank" id="f-old">
       <legend>Old status</legend>
-        <label class="chip"><input type="checkbox" value="dead" checked onchange="render()"><span class="badge badge-dead">dead</span></label>
+        <label class="chip"><input type="checkbox" value="dead" checked onchange="render()"><span class="badge badge-dead">incomplete</span></label>
         <label class="chip"><input type="checkbox" value="critical" checked onchange="render()"><span class="badge badge-critical">critical</span></label>
         <label class="chip"><input type="checkbox" value="endangered" checked onchange="render()"><span class="badge badge-endangered">endangered</span></label>
         <label class="chip"><input type="checkbox" value="healthy" checked onchange="render()"><span class="badge badge-healthy">healthy</span></label>
@@ -52,7 +52,7 @@
     <span class="transition-arrow">&rarr;</span>
     <fieldset class="status-bank" id="f-new">
       <legend>New status</legend>
-        <label class="chip"><input type="checkbox" value="dead" checked onchange="render()"><span class="badge badge-dead">dead</span></label>
+        <label class="chip"><input type="checkbox" value="dead" checked onchange="render()"><span class="badge badge-dead">incomplete</span></label>
         <label class="chip"><input type="checkbox" value="critical" checked onchange="render()"><span class="badge badge-critical">critical</span></label>
         <label class="chip"><input type="checkbox" value="endangered" checked onchange="render()"><span class="badge badge-endangered">endangered</span></label>
         <label class="chip"><input type="checkbox" value="healthy" checked onchange="render()"><span class="badge badge-healthy">healthy</span></label>
@@ -66,7 +66,7 @@
     <input type="text" class="search-box" id="f-search" placeholder="Search by name&hellip;" oninput="render()">
     <select id="f-danger" onchange="render()">
       <option value="">All Danger Levels</option>
-      <option value="dead">Dead (0)</option>
+      <option value="dead">Incomplete (0 seeders)</option>
       <option value="critical">Critical (1&ndash;2)</option>
       <option value="endangered">Endangered (3&ndash;5)</option>
       <option value="healthy">Healthy (&gt;5)</option>
@@ -105,11 +105,11 @@
     <table>
       <thead><tr>
         <th data-col="old_danger" id="th-old-status" onclick="setSort('old_danger')" hidden>Old status <span class="icon icon-info th-info" title="Status at the start of the selected time range"></span></th>
-        <th data-col="danger" id="th-status" onclick="setSort('danger')"><span id="th-status-label">Status</span> <span class="icon icon-info th-info" title="Danger level based on live seeder count: dead (0), critical (1-2), endangered (3-5), healthy (>5)"></span></th>
+        <th data-col="danger" id="th-status" onclick="setSort('danger')"><span id="th-status-label">Status</span> <span class="icon icon-info th-info" title="Danger level based on live seeder count: incomplete (0: nobody has the whole torrent), critical (1-2), endangered (3-5), healthy (>5)"></span></th>
         <th data-col="live_seeders" onclick="setSort('live_seeders')">Seeders <span class="icon icon-info th-info" title="Current number of people seeding the complete torrent"></span></th>
         <th data-col="change" onclick="setSort('change')">Change <span class="icon icon-info th-info" title="Seeder count change since last scrape (every 6 hours)"></span></th>
         <th data-col="live_leechers" onclick="setSort('live_leechers')">Leechers <span class="icon icon-info th-info" title="People currently downloading or sharing partial data"></span></th>
-        <th data-col="swarm_state" onclick="setSort('swarm_state')">Swarm <span class="icon icon-info th-info" title="need seeds = overwhelmed by demand, fragments = dead but partial data being shared, stable = supply meets demand, gone = no peers at all"></span></th>
+        <th data-col="swarm_state" onclick="setSort('swarm_state')">Swarm <span class="icon icon-info th-info" title="need seeds = overwhelmed by demand, fragments = incomplete, but partial data is being shared, stable = supply meets demand, gone = no peers at all"></span></th>
         <th data-col="old_seeders" onclick="setSort('old_seeders')">Baseline <span class="icon icon-info th-info" title="Seeder count from Anna's Archive catalog (the original baseline before live scraping)"></span></th>
         <th data-col="data_size_gb" onclick="setSort('data_size_gb')">Size GB <span class="icon icon-info th-info" title="Total size of the torrent data in gigabytes"></span></th>
         <th data-col="anna_score" onclick="setSort('anna_score')">Anna Score <span class="icon icon-info th-info" title="Anna's seeding priority formula: lower = more urgent"></span></th>

@@ -12,6 +12,12 @@ function timeAgo(isoStr) {
   return days + ' days';
 }
 
+// Status names as shown. The data says 'dead' (upstream's scraper and the
+// history files use it, and so do links); readers see 'incomplete': nobody is
+// seeding the whole torrent, though peers may still hold parts of it.
+const STATUS_LABEL = { dead: 'incomplete' };
+const statusLabel = d => STATUS_LABEL[d] || d;
+
 function esc(s) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }

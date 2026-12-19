@@ -205,7 +205,7 @@ function renderPage() {
     var swarmBadge = { fragment: 'badge-fragment', 'supply-limited': 'badge-supply', stable: 'badge-stable', gone: 'badge-gone' }[r.swarm_state] || '';
     var swarmLabel = { fragment: 'fragments', 'supply-limited': 'need seeds', stable: 'stable', gone: 'gone' }[r.swarm_state] || '\u2014';
     const t = transitionsActive() && transitions.map.get(r.btih);
-    const badge = d => '<span class="badge badge-' + d + '">' + d + '</span>';
+    const badge = d => '<span class="badge badge-' + d + '">' + statusLabel(d) + '</span>';
     h += '<tr class="danger-' + (t ? t.new : r.danger) + (t ? ' jump-row' : '') + '" data-i="' + i + '"' +
       (t ? ' title="Show this torrent on the States tab"' : '') + '>' +
       (t ? '<td>' + badge(t.old) + '</td><td>' + badge(t.new) + '</td>' : '<td>' + badge(r.danger) + '</td>') +
@@ -263,7 +263,7 @@ function exportCSV() {
   const cols = [...(tr ? ['old_status', 'new_status'] : []), 'btih', 'danger', 'live_seeders', 'prev_seeders', 'live_leechers', 'old_seeders', 'data_size_gb', 'anna_score', 'source', 'name', 'magnet'];
   let c = cols.join(',') + '\n';
   filtered.forEach(r => {
-    c += cols.map(k => { let v = r[k]; return typeof v === 'string' && (v.includes(',') || v.includes('"')) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',') + '\n';
+    c += cols.map(k => { let v = ['danger', 'old_status', 'new_status'].includes(k) ? statusLabel(r[k]) : r[k]; return typeof v === 'string' && (v.includes(',') || v.includes('"')) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',') + '\n';
   });
   dl('anna_triage.csv', c, 'text/csv');
 }
@@ -275,11 +275,12 @@ document.querySelector('.table-wrap').addEventListener('scroll', function () {
 init();
 
 /* Trend charts in the header (replace the old count/TB badges). Bottom of the
-   stack is the worst state, so "dead" reads straight off the axis. */
-// Only dead vs. alive is a real boundary; the other thresholds are conventions,
-// so only Dead gets a dividing line above it.
+   stack is the worst state, so "incomplete" reads straight off the axis. */
+// Only incomplete vs. seeded (no one has the whole torrent vs. someone does) is
+// a real boundary; the other thresholds are conventions, so only Incomplete
+// gets a dividing line above it.
 const STATUS_SERIES = [
-  { key: 'dead', label: 'Dead', color: 'var(--st-dead)' },
+  { key: 'dead', label: 'Incomplete', color: 'var(--st-dead)' },
   { key: 'critical', label: 'Critical', color: 'var(--st-critical)', divider: false },
   { key: 'endangered', label: 'Endangered', color: 'var(--st-endangered)', divider: false },
   { key: 'healthy', label: 'Healthy', color: 'var(--st-healthy)' },
