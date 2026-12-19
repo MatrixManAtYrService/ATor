@@ -15,15 +15,16 @@ Tables (all times UTC):
   status_sixhourly  ts, (same, each the bucket's average of its hourly rows), samples
   status_daily      day, (same), samples
 
+History begins with the first scrape ingested: every row, per torrent or per
+status, comes from the same snapshots, and compact() keeps each status tier
+from starting before its per-torrent tier.
+
 6-hour buckets start at 00, 06, 12 and 18 UTC; ts is the bucket's start. A
 bucket's or day's row is recomputed from hourly rows for as long as those
 exist, so the current one is a running average; once its hourly rows are
 pruned it is frozen.
 
 Exported layout (paths relative to the bucket root):
-  extent.parquet (tier, first_ts, last_ts: what the per-torrent tables cover, which
-  can start later than the status tables when those were seeded from older
-  aggregate history),
   torrents.parquet, hourly.parquet,
   status_hourly.parquet, status_sixhourly.parquet, status_daily.parquet,
   sixhourly/<yyyy-mm>.parquet, daily/<year>.parquet
@@ -86,10 +87,6 @@ class Store:
 
     # -- writing -------------------------------------------------------------
 
-    def is_empty(self):
-        return self.con.execute("select count(*) from status_hourly").fetchall()[0][0] == 0 and \
-            self.con.execute("select count(*) from status_daily").fetchall()[0][0] == 0
-
     def add_status(self, stats):
         """One scrape's aggregate stats (generate_json's 'stats' dict)."""
         cols = COUNT_COLS + TB_COLS
@@ -97,15 +94,6 @@ class Store:
             f"insert or replace into status_hourly (ts, {', '.join(cols)}) "
             f"values (date_trunc('hour', ?::TIMESTAMP), {', '.join('?' for _ in cols)})",
             [parse_ts(stats["scrape_time"])] + [stats.get(c) for c in cols])
-
-    def seed_status_from_history(self, history_path):
-        """Load an existing history.jsonl (aggregates only) into the status tables."""
-        n = 0
-        for line in Path(history_path).read_text().splitlines():
-            if line.strip():
-                self.add_status(json.loads(line))
-                n += 1
-        return n
 
     def ingest_snapshot(self, snapshot_path):
         """A generate_json swarm_triage.json: per-torrent counts plus its stats."""
@@ -146,6 +134,9 @@ class Store:
         cutoff = today - timedelta(days=HOURLY_DAYS)
         six_cutoff = today - timedelta(days=SIXHOURLY_DAYS)
         c = self.con
+        # Status rows older than any per-torrent row (e.g. from older aggregate
+        # history) are dropped, so every tier starts where per-torrent data does.
+        c.execute("delete from status_hourly where ts < (select min(ts) from hourly)")
         six = "time_bucket(interval 6 hour, ts)"
         per_torrent = "min(seeders), avg(seeders), max(seeders), avg(leechers), max(completed)"
         c.execute(f"insert or replace into sixhourly select {six}, tid, {per_torrent} from hourly group by all")
@@ -158,6 +149,8 @@ class Store:
         c.execute("delete from status_hourly where ts < ?", [cutoff])
         c.execute("delete from sixhourly where ts < ?", [six_cutoff])
         c.execute("delete from status_sixhourly where ts < ?", [six_cutoff])
+        c.execute("delete from status_sixhourly where ts < (select min(ts) from sixhourly)")
+        c.execute("delete from status_daily where day < (select min(day) from daily)")
 
     # -- exporting -----------------------------------------------------------
 
@@ -174,9 +167,6 @@ class Store:
             tmp.replace(out / rel)
             written.append(rel)
 
-        copy("""select 'hourly' tier, min(ts) first_ts, max(ts) last_ts from hourly
-                union all select 'sixhourly', min(ts), max(ts) from sixhourly
-                union all select 'daily', min(day)::TIMESTAMP, max(day)::TIMESTAMP from daily""", "extent.parquet")
         copy("select * from torrents order by tid", "torrents.parquet")
         copy("select * from hourly order by tid, ts", "hourly.parquet")
         copy("select * from status_hourly order by ts", "status_hourly.parquet")

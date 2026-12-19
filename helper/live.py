@@ -123,8 +123,6 @@ def cycle(s3, bucket):
 def publish_parquet(s3, bucket):
     store = Store(DB, memory_limit="512MB", threads=2)  # the seedbox has ~800 MB free and no swap
     try:
-        if store.is_empty():
-            log(f"history store: seeded {store.seed_status_from_history(HISTORY)} status points from history.jsonl")
         store.ingest_snapshot(REPO / "swarm_triage.json")
         store.compact()
         written = store.export(EXPORT)
