@@ -12,27 +12,11 @@ a { color: var(--blue); text-decoration: none; }
 a:hover { text-decoration: underline; }
 .container { padding: 20px; }
 
-/* Nav */
-.site-nav {
-  display: flex; gap: 0; border-bottom: 1px solid var(--border);
-  padding: 0 20px; background: var(--bg2);
-}
-.site-nav a {
-  padding: 10px 16px; font-size: 13px; font-weight: 600;
-  color: var(--text2); text-decoration: none; border-bottom: 2px solid transparent;
-  transition: color 0.15s, border-color 0.15s;
-}
-.site-nav a:hover { color: var(--text); text-decoration: none; }
-.site-nav a.active { color: var(--text); border-bottom-color: var(--blue); }
-.site-nav .nav-brand {
-  font-size: 15px; font-weight: 700; color: var(--text); padding: 10px 16px 10px 0;
-  margin-right: 8px; border-right: 1px solid var(--border); border-bottom: none;
-}
-.site-nav .nav-brand span { color: var(--red); }
 
 /* Data freshness badge (in the nav) */
 .as-of {
-  margin-left: auto; align-self: center; display: inline-flex; align-items: center; gap: 6px;
+  position: fixed; top: 10px; right: 16px; z-index: 10; box-shadow: 0 2px 10px #0008;
+  display: inline-flex; align-items: center; gap: 6px;
   font-size: 13px; color: var(--text); padding: 4px 10px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg); white-space: nowrap;
 }
@@ -42,7 +26,7 @@ a:hover { text-decoration: underline; }
 .as-of.fresh { border-color: var(--green); } .as-of.fresh .as-of-dot { background: var(--green); }
 .as-of.aging { border-color: var(--yellow); } .as-of.aging .as-of-dot { background: var(--yellow); }
 .as-of.stale { border-color: var(--red); } .as-of.stale .as-of-dot { background: var(--red); }
-@media (max-width: 700px) { .site-nav { flex-wrap: wrap; } .as-of { margin: 6px 0; } }
+@media (max-width: 700px) { .as-of { position: static; margin: 8px 12px 0; } }
 
 /* Stat cards */
 .stats-grid { display: flex; gap: 8px; flex-wrap: wrap; align-items: stretch; }

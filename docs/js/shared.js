@@ -91,11 +91,11 @@ function showAsOf(isoStr, sourceLabel) {
   asOfTimer = setInterval(paint, 60000);
 }
 
-function injectNav() {
-  const nav = document.createElement('nav');
-  nav.className = 'site-nav';
-  nav.innerHTML =
-    '<span class="nav-brand"><span style="color:var(--red)">&#9760;</span> ATor</span>' +
-    '<span id="as-of" class="as-of" hidden></span>';
-  document.body.prepend(nav);
+// The "Data as of" badge, floating in the top-right corner (filled by showAsOf).
+function injectAsOf() {
+  const badge = document.createElement('span');
+  badge.id = 'as-of';
+  badge.className = 'as-of';
+  badge.hidden = true;
+  document.body.prepend(badge);
 }
