@@ -175,6 +175,11 @@ th.plot-col[hidden] { display: none; }
 .hr-same { color: var(--text2); background: var(--bg2); font-size: 12px; }
 
 /* Torrents | Terabytes toggle in the chart title */
+.chart-tabs { margin: 0 auto 0 0; border-bottom: none; }
+.chart-opts { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; }
+.chart-opt { display: inline-flex; align-items: center; gap: 5px; text-transform: none; letter-spacing: 0; font-weight: 500; cursor: pointer; }
+.chart-opt input[type="date"] { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; color: var(--text);
+  font: inherit; padding: 1px 4px; color-scheme: dark; }
 .metric-toggle { display: inline-flex; align-items: center; gap: 0; }
 .metric-toggle button { background: var(--bg); border: 1px solid var(--border); color: var(--text2); font: inherit; letter-spacing: inherit;
   text-transform: inherit; padding: 1px 8px; cursor: pointer; }

@@ -157,6 +157,16 @@ def build(store, days, total):
     c.execute("insert into status_hourly by name " + status_select("ts", "seeders", "hourly", "ts", ", least(any_value(ts) + interval 57 minute, '" + now.strftime('%Y-%m-%d %H:%M:%S') + "'::TIMESTAMP) scraped_at"))
     c.execute("insert into status_sixhourly by name " + status_select("ts", "round(seeders_avg)", "sixhourly", "ts", ", 6 samples"))
     c.execute("insert into status_daily by name " + status_select("day", "round(seeders_avg)", "daily", "day::TIMESTAMP", ", 24 samples"))
+
+    # Incomplete torrents by the day they were last seen with a seeder.
+    def lastseen(table, time_col, seeders, src):
+        c.execute(f"""insert into {table}
+            select x.{time_col}, case when t.first_seeded is null or t.first_seeded > x.{time_col}::TIMESTAMP then null
+                                      else x.zero_since::DATE end, count(*), round(sum(t.size_gb) / 1024, 2)
+            from {src} x join torrents t using (tid) where {seeders} = 0 group by all""")
+    lastseen("lastseen_hourly", "ts", "x.seeders", "hourly")
+    lastseen("lastseen_sixhourly", "ts", "round(x.seeders_avg)", "sixhourly")
+    lastseen("lastseen_daily", "day", "round(x.seeders_avg)", "daily")
     store.compact(now)
 
 
@@ -168,18 +178,19 @@ def snapshot(store):
         select t.btih, t.name, t.grp, t.source, t.size_gb, t.is_metadata,
                coalesce(p.seeders, h.seeders), coalesce(p.leechers, h.leechers),
                h.seeders, h.leechers, h.completed, coalesce(p.seeders, h.seeders),
-               h.seeders = 0 and t.first_seeded is null
+               h.seeders = 0 and t.first_seeded is null, h.zero_since
         from hourly h join torrents t using (tid)
         left join hourly p on p.tid = h.tid and p.ts = h.ts - interval 1 hour
         where h.ts = ?""", [last]).fetchall()
     out = []
-    for (btih, name, grp, source, size, meta, os_, ol, s, l, comp, prev, long_term) in rows:
+    for (btih, name, grp, source, size, meta, os_, ol, s, l, comp, prev, long_term, zero_since) in rows:
         danger = ("dead" if long_term else "lapsed") if s == 0 else "critical" if s <= 2 else "endangered" if s <= 5 else "healthy"
         out.append({"btih": btih, "name": name, "group": grp, "source": source, "data_size_gb": size,
                     "is_metadata": meta, "old_seeders": os_, "old_leechers": ol, "live_seeders": s,
                     "live_leechers": l, "live_completed": comp, "danger": danger, "anna_score": -1,
                     "magnet": f"magnet:?xt=urn:btih:{btih}&dn={name}", "aa_seeding": False,
-                    "prev_seeders": prev})
+                    "prev_seeders": prev,
+                    **({"incomplete_since": zero_since.strftime("%Y-%m-%dT%H:%M:%SZ")} if s == 0 and zero_since else {})})
     avg = sum(r["data_size_gb"] for r in out) / max(1, len(out))
     for r in out:
         if r["live_seeders"] > 0:

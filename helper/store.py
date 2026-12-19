@@ -16,6 +16,10 @@ Tables (all times UTC):
                     scraped_at (when the hour's kept scrape, its latest, was taken)
   status_sixhourly  ts, (same, each the bucket's average of its hourly rows), samples
   status_daily      day, (same), samples
+  lastseen_hourly   ts, since, n, tb: the hour's incomplete torrents by the day
+                    they were last seen with a seeder (since: the day their run
+                    at 0 seeders began; null: never seen with one)
+  lastseen_sixhourly, lastseen_daily   ts/day, since, n, tb (bucket averages)
 
 Incomplete torrents (0 seeders) are split in two: 'dead' (incomplete, long
 term) if it has never been seen with a seeder, as far back as history goes,
@@ -36,6 +40,7 @@ pruned it is frozen.
 Exported layout (paths relative to the bucket root):
   torrents.parquet, hourly.parquet,
   status_hourly.parquet, status_sixhourly.parquet, status_daily.parquet,
+  lastseen_hourly.parquet, lastseen_sixhourly.parquet, lastseen_daily.parquet,
   sixhourly/<yyyy-mm>.parquet, daily/<year>.parquet
 Per-torrent files are sorted by (tid, time) so one torrent's history is a
 small contiguous range.
@@ -80,6 +85,9 @@ create table if not exists status_sixhourly (
 create table if not exists status_daily (
   day DATE primary key, {', '.join(c + ' INTEGER' for c in COUNT_COLS)},
   {', '.join(c + ' DOUBLE' for c in TB_COLS)}, samples INTEGER);
+create table if not exists lastseen_hourly (ts TIMESTAMP, since DATE, n INTEGER, tb DOUBLE);
+create table if not exists lastseen_sixhourly (ts TIMESTAMP, since DATE, n DOUBLE, tb DOUBLE);
+create table if not exists lastseen_daily (day DATE, since DATE, n DOUBLE, tb DOUBLE);
 """
 
 
@@ -102,6 +110,7 @@ class Store:
     def _migrate(self):
         """Bring a store made by an earlier version up to this schema."""
         c = self.con
+        fill_lastseen = not c.execute("select count(*) from lastseen_hourly").fetchone()[0]
         c.execute("alter table status_hourly add column if not exists scraped_at TIMESTAMP")
         for t in ("hourly", "sixhourly", "daily"):
             if "zero_since" not in self._columns(t):
@@ -134,6 +143,19 @@ class Store:
                                 round(coalesce(sum(t.size_gb) filter (h.seeders = 0 and t.first_seeded <= h.ts), 0) / 1024, 1) lapsed_tb
                               from hourly h join torrents t using (tid) group by h.ts) x
                         where s.ts = x.ts""")
+        if fill_lastseen:
+            for (ts,) in c.execute("select distinct ts from hourly order by ts").fetchall():
+                self._add_lastseen(ts)
+
+    def _add_lastseen(self, hour):
+        """lastseen_hourly rows for one stored hour, from its per-torrent rows."""
+        c = self.con
+        c.execute("delete from lastseen_hourly where ts = ?", [hour])
+        c.execute("""insert into lastseen_hourly
+            select h.ts, case when t.first_seeded is null or t.first_seeded > h.ts then null
+                              else h.zero_since::DATE end since,
+                   count(*), round(sum(t.size_gb) / 1024, 2)
+            from hourly h join torrents t using (tid) where h.ts = ? and h.seeders = 0 group by all""", [hour])
 
     # -- writing -------------------------------------------------------------
 
@@ -152,8 +174,9 @@ class Store:
         generate_json calls every torrent at 0 seeders 'dead'; this splits them
         into dead (long term: never seen with a seeder) and lapsed (transient:
         seen with one before). Returns the snapshot's stats with the split
-        applied and the set of btihs that are dead (long term); the caller
-        relabels the other 'dead' rows 'lapsed'.
+        applied, the set of btihs that are dead (long term; the caller
+        relabels the other 'dead' rows 'lapsed') and, for every torrent at 0
+        seeders, when its run at 0 began: {btih: datetime}.
         """
         snap = json.loads(Path(snapshot_path).read_text())
         ts = parse_ts(snap["stats"]["scrape_time"])
@@ -200,7 +223,10 @@ class Store:
         stats["lapsed"] = n_zero - stats["dead"]
         stats["lapsed_tb"] = round(tb_zero - stats["dead_tb"], 1)
         self.add_status(stats)
-        return stats, long_term
+        self._add_lastseen(hour)
+        zero_since = dict(c.execute("""select t.btih, h.zero_since from hourly h join torrents t using (tid)
+            where h.ts = ? and h.seeders = 0""", [hour]).fetchall())
+        return stats, long_term, zero_since
 
     def compact(self, now=None):
         """Recompute daily rows from whatever hourly rows exist, then prune hourly."""
@@ -222,7 +248,21 @@ class Store:
                          [f"round(avg({col}), 1) {col}" for col in TB_COLS])
         c.execute(f"insert or replace into status_sixhourly by name select {six} ts, {avgs}, count(*) samples from status_hourly group by all")
         c.execute(f'insert or replace into status_daily by name select ts::DATE as "day", {avgs}, count(*) samples from status_hourly group by all')
+        # Last-seen breakdowns: a bucket's average over its stored hours (an hour
+        # without a given 'since' counts as 0 for it).
+        for table, key in (("lastseen_sixhourly", six), ("lastseen_daily", "ts::DATE")):
+            col = "day" if table == "lastseen_daily" else "ts"
+            c.execute(f"delete from {table} where {col} in (select distinct {key} from lastseen_hourly)")
+            c.execute(f"""insert into {table}
+                select l.k, l.since, sum(l.n) / any_value(h.nh), round(sum(l.tb) / any_value(h.nh), 2)
+                from (select {key} k, since, n, tb from lastseen_hourly) l
+                join (select {key} k, count(*) nh from status_hourly group by 1) h using (k)
+                group by l.k, l.since""")
         c.execute("delete from hourly where ts < ?", [cutoff])
+        c.execute("delete from lastseen_hourly where ts < ?", [cutoff])
+        c.execute("delete from lastseen_sixhourly where ts < ?", [six_cutoff])
+        c.execute("delete from lastseen_sixhourly where ts < (select min(ts) from status_sixhourly)")
+        c.execute("delete from lastseen_daily where day < (select min(day) from status_daily)")
         c.execute("delete from status_hourly where ts < ?", [cutoff])
         c.execute("delete from sixhourly where ts < ?", [six_cutoff])
         c.execute("delete from status_sixhourly where ts < ?", [six_cutoff])
@@ -249,6 +289,9 @@ class Store:
         copy("select * from status_hourly order by ts", "status_hourly.parquet")
         copy("select * from status_sixhourly order by ts", "status_sixhourly.parquet")
         copy("select * from status_daily order by day", "status_daily.parquet")
+        copy("select * from lastseen_hourly order by ts, since", "lastseen_hourly.parquet")
+        copy("select * from lastseen_sixhourly order by ts, since", "lastseen_sixhourly.parquet")
+        copy("select * from lastseen_daily order by day, since", "lastseen_daily.parquet")
         (out / "sixhourly").mkdir(exist_ok=True)
         months = [r[0] for r in self.con.execute(
             "select distinct strftime(ts, '%Y-%m') from sixhourly order by 1").fetchall()]

@@ -70,8 +70,19 @@ function filtersToUrl() {
 const PAGE = 300;
 let shown = 0;
 
-function prepRows(rows) {
+// Days a torrent has been incomplete: Infinity if it has never been seen with a
+// seeder (long term), whole days since its run at 0 seeders began otherwise;
+// null when it isn't incomplete (or the data doesn't say).
+function incompleteDays(r, nowMs) {
+  if (r.danger === 'dead') return Infinity;
+  if (r.danger !== 'lapsed' || !r.incomplete_since) return null;
+  return Math.max(0, Math.floor((nowMs - Date.parse(r.incomplete_since)) / 864e5));
+}
+
+function prepRows(rows, scrapeTime) {
+  const nowMs = Date.parse(scrapeTime);
   return rows.map(r => {
+    r.incomplete_days = incompleteDays(r, nowMs);
     if (r.live_seeders <= 0 && r.live_leechers > 0) r.swarm_state = 'fragment';
     else if (r.live_seeders > 0 && r.live_leechers > r.live_seeders) r.swarm_state = 'supply-limited';
     else if (r.live_seeders > 0) r.swarm_state = 'stable';
@@ -82,7 +93,7 @@ function prepRows(rows) {
 
 let currentStats = null;
 function showSnapshot(d) {
-  allRows = prepRows(d.rows);
+  allRows = prepRows(d.rows, d.stats.scrape_time);
   currentStats = d.stats;
   document.getElementById('h-total').textContent = d.stats.total.toLocaleString();
   document.getElementById('h-time').textContent = timeAgo(d.stats.scrape_time);
@@ -167,6 +178,11 @@ function render() {
         var sOrder = { 'supply-limited': 0, fragment: 1, stable: 2, gone: 3 };
         va = sOrder[a.swarm_state] ?? 3; vb = sOrder[b.swarm_state] ?? 3;
         break;
+      case 'incomplete_days': {
+        // ∞ above every number; torrents that aren't incomplete always last
+        const v = r => r.incomplete_days === null ? null : r.incomplete_days === Infinity ? 1e12 : r.incomplete_days;
+        va = v(a); vb = v(b); break;
+      }
       case 'delta':
         va = a.live_seeders >= 0 ? a.live_seeders - a.old_seeders : null;
         vb = b.live_seeders >= 0 ? b.live_seeders - b.old_seeders : null;
@@ -197,7 +213,7 @@ function render() {
   document.getElementById('th-old-status').hidden = !tr;
   document.getElementById('th-plot').hidden = !plotColumn();
   updateClearPlotted();
-  for (const col of ['change', 'swarm_state', 'old_seeders', 'anna_score'])
+  for (const col of ['change', 'incomplete_days', 'swarm_state', 'old_seeders', 'anna_score'])
     document.querySelector('th[data-col="' + col + '"]').hidden = tr;
   document.getElementById('th-status-label').textContent = tr ? 'New status' : 'Status';
   filtersToUrl();
@@ -246,6 +262,7 @@ function renderPage() {
           '<td>' + r.data_size_gb + '</td>'
         : '<td>' + (r.live_seeders >= 0 ? r.live_seeders : '\u2014') + '</td>' +
           '<td>' + chgHtml + '</td>' +
+          '<td>' + (r.incomplete_days === Infinity ? '\u221e' : r.incomplete_days === null ? '-' : r.incomplete_days) + '</td>' +
           '<td>' + (r.live_leechers >= 0 ? r.live_leechers : '\u2014') + '</td>' +
           '<td><span class="badge ' + swarmBadge + '">' + swarmLabel + '</span></td>' +
           '<td>' + r.old_seeders + ' ' + blHtml + '</td>' +
@@ -336,6 +353,19 @@ function trendStatus(msg, failed) {
 
 let trendHashListener = null;
 let chartMetric = 'torrents';  // 'torrents' | 'tb' (metric=tb in the URL)
+// The top section's view: 'status' | 'lastseen' (chart=lastseen); a log y axis
+// (log=1); By Last Seen's cutoff day, 'YYYY-MM-DD' (cutoff=…; null: the
+// beginning of history, which puts only never-seeded torrents before it).
+let chartView = 'status', chartLog = false, chartCutoff = null;
+window.setChartView = () => {};  // replaced once the charts are up
+function chartStateFromUrl() {
+  const q = urlParams();
+  chartMetric = q.get('metric') === 'tb' ? 'tb' : 'torrents';
+  chartView = q.get('chart') === 'lastseen' ? 'lastseen' : 'status';
+  chartLog = q.get('log') === '1';
+  chartCutoff = /^\d{4}-\d{2}-\d{2}$/.test(q.get('cutoff') || '') ? q.get('cutoff') : null;
+}
+const LASTSEEN_SEEDED_COLOR = '#6e7781';  // neutral: the incomplete bands are what this view is about
 let trendZoom = null;  // { to(fromMs, toMs), out() } once the trend charts are up
 async function renderTrendCharts(current) {
   const css = getComputedStyle(document.documentElement);
@@ -408,10 +438,10 @@ async function renderTrendCharts(current) {
     return null;
   }
   stack = readHash() || stack;
-  chartMetric = urlParams().get('metric') === 'tb' ? 'tb' : 'torrents';
+  chartStateFromUrl();
   if (trendHashListener) window.removeEventListener('hashchange', trendHashListener);
   trendHashListener = () => {
-    chartMetric = urlParams().get('metric') === 'tb' ? 'tb' : 'torrents';
+    chartStateFromUrl();
     stack = readHash() || [preset('All', lastMs - firstMs)];
     show();
   };
@@ -428,11 +458,18 @@ async function renderTrendCharts(current) {
       document.getElementById('range-zoom-label').textContent =
         fmtEdge(view.from, withTime) + ' – ' + fmtEdge(view.to, withTime);
     }
+    applyChartView();
     const mine = ++ticket;
     trendStatus('Querying the history for this range\u2026');
     let rows;
     try {
       rows = await source.rows(view.from, view.to);
+      if (chartView === 'lastseen') {
+        const ls = new Map((await source.lastseenRows(view.from, view.to, chartCutoff)).map(r => [r.t, r]));
+        const none = { ls_before: 0, ls_since: 0, ls_before_tb: 0, ls_since_tb: 0 };
+        rows = rows.map(r => ({ ...r, ...none, ...ls.get(r.t),
+          seeded: r.critical + r.endangered + r.healthy, seeded_tb: r.critical_tb + r.endangered_tb + r.healthy_tb }));
+      }
     } catch (e) {
       console.error('trend charts', e);
       return trendStatus('Couldn\u2019t load the history: ' + (e.message || e), true);
@@ -442,14 +479,41 @@ async function renderTrendCharts(current) {
     paint();
   }
 
-  // One chart; the title's toggle switches it between torrents and terabytes
-  // (the shapes are close, so both at once mostly repeat each other).
+  // The top section's tabs: By Status (with the status report) or By Last Seen.
+  const lastseenOk = !!source.lastseenRows;
+  function applyChartView() {
+    if (!lastseenOk) chartView = 'status';
+    for (const [v, id] of [['status', 'ctab-status'], ['lastseen', 'ctab-lastseen']]) {
+      const b = document.getElementById(id);
+      b.setAttribute('aria-selected', String(chartView === v));
+      if (v === 'lastseen') {
+        b.disabled = !lastseenOk;
+        b.title = lastseenOk ? 'Incomplete torrents by when they were last seen with a seeder'
+          : 'Needs the history store, which this data source does not have';
+      }
+    }
+    document.getElementById('hourly-report').hidden = chartView !== 'status';
+  }
+  window.setChartView = v => {
+    if (v === chartView) return;
+    chartView = v;
+    setUrlParams({ chart: v === 'lastseen' ? 'lastseen' : null });
+    show();
+  };
+
+  // One chart; its header has the Torrents | Terabytes toggle (the shapes are
+  // close, so both at once mostly repeat each other), By Last Seen's cutoff, and
+  // the log scale.
   let shownRows = null, shownView = null;
+  const dayStr = ms => new Date(ms).toISOString().slice(0, 10);
+  const firstDay = dayStr(firstMs), lastDay = dayStr(lastMs);
   function paint() {
     const rows = shownRows, view = shownView;
     if (!rows) return;
     const tbMode = chartMetric === 'tb';
     const k = tbMode ? s => s + '_tb' : s => s;
+    const head = document.createElement('span');
+    head.className = 'chart-opts';
     const toggle = document.createElement('span');
     toggle.className = 'metric-toggle';
     for (const [m, label] of [['torrents', 'Torrents'], ['tb', 'Terabytes']]) {
@@ -460,12 +524,58 @@ async function renderTrendCharts(current) {
       b.addEventListener('click', () => { if (chartMetric !== m) { chartMetric = m; setUrlParams({ metric: m === 'tb' ? 'tb' : null }); paint(); } });
       toggle.appendChild(b);
     }
-    toggle.appendChild(document.createTextNode(' by status'));
-    const pick = r => Object.fromEntries(STATUS_SERIES.map(s => [s.key, r[k(s.key)]]));
+    head.appendChild(toggle);
+    const lastseen = chartView === 'lastseen';
+    if (lastseen) {
+      const lab = document.createElement('label');
+      lab.className = 'chart-opt';
+      lab.title = 'Incomplete torrents not seen with a seeder on or after this day (UTC) count as long gone; ' +
+        'the first day of history leaves only those never seen with one';
+      lab.append('Not seen seeded since ');
+      const inp = document.createElement('input');
+      inp.type = 'date'; inp.min = firstDay; inp.max = lastDay;
+      inp.value = chartCutoff && chartCutoff > firstDay ? chartCutoff : firstDay;
+      inp.addEventListener('change', () => {
+        const v = inp.value && inp.value > firstDay ? (inp.value > lastDay ? lastDay : inp.value) : null;
+        if (v === chartCutoff) return;
+        chartCutoff = v;
+        setUrlParams({ cutoff: v });
+        show();
+      });
+      lab.appendChild(inp);
+      head.appendChild(lab);
+    }
+    const logLab = document.createElement('label');
+    logLab.className = 'chart-opt';
+    const logBox = document.createElement('input');
+    logBox.type = 'checkbox'; logBox.checked = chartLog;
+    logBox.addEventListener('change', () => { chartLog = logBox.checked; setUrlParams({ log: chartLog ? '1' : null }); paint(); });
+    logLab.append(logBox, ' Log scale');
+    head.appendChild(logLab);
+
+    let chartSeries = series, latest;
+    if (lastseen) {
+      const cut = chartCutoff && chartCutoff > firstDay
+        ? new Date(chartCutoff + 'T00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+        : null;
+      chartSeries = [
+        { key: 'ls_before', color: resolve('var(--st-dead)'), divider: false,
+          label: cut ? 'Incomplete, not seen seeded since ' + cut : 'Incomplete, never seen seeded',
+          info: cut ? '0 seeders, and not seen with a seeder on or after ' + cut + ' (including never)'
+            : '0 seeders, and never seen with a seeder since history began' },
+        { key: 'ls_since', color: resolve('var(--st-lapsed)'),
+          label: cut ? 'Incomplete, seen seeded since ' + cut : 'Incomplete, seen seeded before',
+          info: cut ? '0 seeders now, but seen with a seeder on or after ' + cut
+            : '0 seeders now, but seen with at least one seeder before' },
+        { key: 'seeded', label: 'Seeded', color: LASTSEEN_SEEDED_COLOR, info: 'At least one seeder' },
+      ];
+    }
+    const pick = r => Object.fromEntries(chartSeries.map(s => [s.key, r[k(s.key)]]));
+    if (!lastseen) latest = pick(current);  // By Last Seen: its last point is the latest scrape
     stackedArea(document.getElementById('chart-torrents'), {
-      series, domain: [view.from, view.to], title: toggle, bandLabels: false,
+      series: chartSeries, domain: [view.from, view.to], title: head, bandLabels: false, log: chartLog,
       ...(tbMode ? { fmt: tb } : {}),
-      latest: pick(current),
+      latest,
       points: rows.map(r => ({ t: new Date(r.t), span: r.span, v: pick(r) })),
       onBrush: (from, to) => { stack.push({ label: 'custom', custom: true, from, to }); show(); setTab('transitions'); },
       onReset: zoomOut,
@@ -515,7 +625,24 @@ async function parquetTrendSource(lastMs) {
   // Hourly rows are stamped with their hour's start, but the latest one is the
   // current snapshot: plot it at the scrape time so the bands reach "now".
   const hourlyT = `case when ts = (select max(ts) from ${T.hourly}) then ${lastMs}::DOUBLE else epoch_ms(ts)::DOUBLE end`;
-  const latestHourly = `(select ${hourlyT} t, 0::DOUBLE span, ${STATUS_COLS} from ${T.hourly} order by ts desc limit 1)`;
+  // A view's rows from the finest tier covering it, src being { hourly, six,
+  // daily } table expressions (ts, or day for daily) and cols what to select.
+  function tierRows(from, to, src, cols) {
+    const len = to - from;
+    if (from >= ext.first_hour - HOURMS && len <= 8 * 864e5) {
+      const sql = `select ${hourlyT} t, 0::DOUBLE span, ${cols} from ${src.hourly}`;
+      return db.query(`select * from (${sql}) where t between ${from - HOURMS} and ${to + HOURMS} order by t`);
+    }
+    const latest = `(select ${hourlyT} t, 0::DOUBLE span, ${cols} from ${src.hourly}
+                     where ts = (select max(ts) from ${T.hourly}))`;
+    const [bucket, q] = (from >= ext.first_six && len <= 120 * 864e5)
+      ? [6 * HOURMS, `select epoch_ms(ts + interval 3 hour)::DOUBLE t, ${6 * HOURMS}::DOUBLE span, ${cols} from ${src.six}
+           where ts < (select time_bucket(interval 6 hour, max(ts)) from ${T.hourly})`]
+      : [24 * HOURMS, `select epoch_ms(day::TIMESTAMP + interval 12 hour)::DOUBLE t, ${24 * HOURMS}::DOUBLE span, ${cols} from ${src.daily}
+           where day < (select max(ts)::DATE from ${T.hourly})`];
+    return db.query(`select * from (${q} union all ${latest})
+                     where t between ${from - bucket} and ${to + bucket} order by t`);
+  }
   const F = 'epoch_ms(t.first_seeded)::DOUBLE';
   return {
     first,
@@ -606,20 +733,20 @@ async function parquetTrendSource(lastMs) {
         for (const r of nowRows) series.get(r.btih)?.push({ t: lastMs, v: r.live_seeders >= 0 ? r.live_seeders : null });
       return { series, bucket: bucket === HOURMS ? 0 : bucket };
     },
-    rows(from, to) {
-      const len = to - from;
-      let sql;
-      if (from >= ext.first_hour - HOURMS && len <= 8 * 864e5) {
-        sql = `select ${hourlyT} t, 0::DOUBLE span, ${STATUS_COLS} from ${T.hourly}`;
-        return db.query(`select * from (${sql}) where t between ${from - HOURMS} and ${to + HOURMS} order by t`);
-      }
-      const [bucket, q] = (from >= ext.first_six && len <= 120 * 864e5)
-        ? [6 * HOURMS, `select epoch_ms(ts + interval 3 hour)::DOUBLE t, ${6 * HOURMS}::DOUBLE span, ${STATUS_COLS} from ${T.six}
-             where ts < (select time_bucket(interval 6 hour, max(ts)) from ${T.hourly})`]
-        : [24 * HOURMS, `select epoch_ms(day::TIMESTAMP + interval 12 hour)::DOUBLE t, ${24 * HOURMS}::DOUBLE span, ${STATUS_COLS} from ${T.daily}
-             where day < (select max(ts)::DATE from ${T.hourly})`];
-      return db.query(`select * from (${q} union all ${latestHourly})
-                       where t between ${from - bucket} and ${to + bucket} order by t`);
+    // Status counts for a view: [{ t, span, dead, lapsed, …, dead_tb, … }].
+    rows(from, to) { return tierRows(from, to, T, STATUS_COLS); },
+    // Incomplete torrents by when they were last seen with a seeder, split at
+    // cutoffDay ('YYYY-MM-DD'; null: the beginning of history) into
+    // ls_before (not seen seeded since; includes never) and ls_since, plus _tb.
+    lastseenRows(from, to, cutoffDay) {
+      const c = `DATE '${/^\d{4}-\d{2}-\d{2}$/.test(cutoffDay || '') ? cutoffDay : '1970-01-01'}'`;
+      const before = `since is null or since < ${c}`, after = `since >= ${c}`;
+      const agg = (file, key) => `(select ${key}, sum(n) filter (where ${before}) b, sum(n) filter (where ${after}) a,
+        sum(tb) filter (where ${before}) b_tb, sum(tb) filter (where ${after}) a_tb from ${pq(file)} group by 1)`;
+      const L = { hourly: agg('lastseen_hourly.parquet', 'ts'), six: agg('lastseen_sixhourly.parquet', 'ts'),
+                  daily: agg('lastseen_daily.parquet', 'day') };
+      return tierRows(from, to, L, 'coalesce(b, 0)::DOUBLE ls_before, coalesce(a, 0)::DOUBLE ls_since, ' +
+        'coalesce(b_tb, 0)::DOUBLE ls_before_tb, coalesce(a_tb, 0)::DOUBLE ls_since_tb');
     },
   };
 }

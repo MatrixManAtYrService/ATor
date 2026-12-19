@@ -103,7 +103,7 @@ def cycle(s3, bucket):
     # transient; the published snapshot carries the split.
     store = Store(DB, memory_limit="512MB", threads=2)  # the seedbox has ~800 MB free and no swap
     try:
-        stats, long_term = store.ingest_snapshot(snap_path)
+        stats, long_term, zero_since = store.ingest_snapshot(snap_path)
         store.compact()
         written = store.export(EXPORT)
     finally:
@@ -111,6 +111,8 @@ def cycle(s3, bucket):
     for r in snap["rows"]:
         if r.get("danger") == "dead" and r["btih"] not in long_term:
             r["danger"] = "lapsed"
+        if r["btih"] in zero_since:  # when its run at 0 seeders began (the page's "incomplete days")
+            r["incomplete_since"] = zero_since[r["btih"]].strftime("%Y-%m-%dT%H:%M:%SZ")
     snap["stats"] = stats
     raw = json.dumps(snap).encode()
 

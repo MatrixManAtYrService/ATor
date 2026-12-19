@@ -22,6 +22,10 @@
     </div>
     <div class="stats-wrap">
       <div class="range-controls">
+        <div class="tabs chart-tabs" role="tablist" aria-label="Chart">
+          <button type="button" role="tab" id="ctab-status" aria-selected="true" onclick="setChartView('status')">By Status</button>
+          <button type="button" role="tab" id="ctab-lastseen" aria-selected="false" onclick="setChartView('lastseen')">By Last Seen</button>
+        </div>
         <label class="filter-check" title="Fetch new data about a minute after each scrape (every ~15 minutes)">
           <input type="checkbox" id="f-autorefresh" checked onchange="onAutoRefreshToggle()"> Auto-refresh
         </label>
@@ -122,6 +126,7 @@
         <th data-col="danger" id="th-status" onclick="setSort('danger')"><span id="th-status-label">Status</span> <span class="icon icon-info th-info" title="Danger level based on live seeder count: incomplete (0: nobody has the whole torrent; long term if never seen with a seeder since history began, transient if it has been), critical (1-2), endangered (3-5), healthy (>5)"></span></th>
         <th data-col="live_seeders" onclick="setSort('live_seeders')">Seeders <span class="icon icon-info th-info" title="Current number of people seeding the complete torrent"></span></th>
         <th data-col="change" onclick="setSort('change')">Change <span class="icon icon-info th-info" title="Seeder count change since the previous scrape: about 15 minutes earlier (6 hours when the page is showing upstream's fallback snapshot)"></span></th>
+        <th data-col="incomplete_days" onclick="setSort('incomplete_days')">Incomplete days <span class="icon icon-info th-info" title="Days since this torrent was last seen with a seeder: ∞ if it has never been seen with one since history began, - if it isn't incomplete"></span></th>
         <th data-col="live_leechers" onclick="setSort('live_leechers')">Leechers <span class="icon icon-info th-info" title="People currently downloading or sharing partial data"></span></th>
         <th data-col="swarm_state" onclick="setSort('swarm_state')">Swarm <span class="icon icon-info th-info" title="need seeds = overwhelmed by demand, fragments = incomplete, but partial data is being shared, stable = supply meets demand, gone = no peers at all"></span></th>
         <th data-col="old_seeders" onclick="setSort('old_seeders')">Baseline <span class="icon icon-info th-info" title="Seeder count from Anna's Archive catalog (the original baseline before live scraping)"></span></th>
