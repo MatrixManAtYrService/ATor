@@ -16,6 +16,9 @@ function timeAgo(isoStr) {
 // though peers may still hold parts of it. The data calls it 'dead' (as
 // upstream's scraper does) if it has never been seen with a seeder, as far
 // back as history goes, and 'lapsed' if it has.
+// When the seedbox started collecting the history (UTC); "never seen with a
+// seeder" means not since then.
+const DATA_SINCE = '2026-12-19';
 const STATUS_LABEL = { dead: 'incomplete (long term)', lapsed: 'incomplete (transient)' };
 const statusLabel = d => STATUS_LABEL[d] || d;
 

@@ -342,7 +342,7 @@ init();
 // the two Incomplete bands gets a dividing line.
 const STATUS_SERIES = [
   { key: 'dead', label: 'Incomplete (long term)', color: 'var(--st-dead)', divider: false,
-    info: '0 seeders, and never seen with a seeder since history began: nobody is known to have the whole torrent' },
+    info: '0 seeders, and never seen with a seeder since data collection began on ' + DATA_SINCE + ': nobody is known to have the whole torrent' },
   { key: 'lapsed', label: 'Incomplete (transient)', color: 'var(--st-lapsed)',
     info: '0 seeders now, but seen with at least one seeder before' },
   { key: 'critical', label: 'Critical', color: 'var(--st-critical)', divider: false, blend: true, info: '1–2 seeders' },
@@ -624,7 +624,7 @@ async function renderTrendCharts(current) {
     hide.append(box, ' hide');
     const chartSeries = [
       { key: 'never', color: resolve('var(--st-dead)'), divider: false, label: 'Not seeded since ' + first,
-        info: '0 seeders, and never seen with a seeder since history began (' + first + ')', hidden: hideNever, control: hide },
+        info: '0 seeders, and never seen with a seeder since data collection began on ' + DATA_SINCE, hidden: hideNever, control: hide },
       ...cohortMonths.map(m => ({ key: m, color: cohortColor(m), label: 'Last seeded ' + cohortLabel(m),
         info: '0 seeders; last seen with a seeder in ' + cohortLabel(m) })),
     ];
