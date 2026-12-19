@@ -1212,7 +1212,7 @@ async function renderReport() {
   const pane = document.getElementById('hourly-report');
   if (!source) return;
   const mine = ++reportTicket;
-  const title = view ? 'Selected interval' : 'Last hour';
+  const title = view ? 'Transitions in selected interval' : 'Transitions in last hour';
   const say = (msg, failed) => {
     pane.innerHTML = '<div class="sa-head"><div class="sa-title">' + title + '</div></div>' +
       '<div class="sa-empty' + (failed ? ' sa-failed' : '') + '">' + (failed ? '' : '<span class="mini-spinner"></span>') + esc(msg) + '</div>';
