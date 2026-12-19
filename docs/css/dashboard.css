@@ -147,3 +147,25 @@ th.plot-col[hidden] { display: none; }
 .plot-pick input { margin: 0; cursor: pointer; }
 .plot-pick input:disabled { cursor: not-allowed; }
 .plot-swatch { width: 12px; height: 3px; border-radius: 2px; }
+
+/* Hourly report */
+.hr-window { font-size: 12px; color: var(--text2); font-variant-numeric: tabular-nums; }
+.hr-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 8px 0 10px; font-size: 12px; color: var(--text2); }
+.hr-summary span { background: var(--bg); border-radius: 6px; padding: 6px 10px; }
+@media (max-width: 700px) { .hr-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.hr-summary strong { display: block; color: var(--text); font-size: 20px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.hr-matrix { border-collapse: separate; border-spacing: 3px; width: 100%; min-width: 0; table-layout: fixed; font-variant-numeric: tabular-nums; }
+.hr-matrix tr > :first-child { width: 130px; }
+.hr-matrix th { background: none; border: none; padding: 2px 6px; text-transform: none; letter-spacing: 0; cursor: default; font-weight: 400; text-align: center; }
+.hr-matrix tbody th { text-align: right; }
+.hr-matrix .hr-corner { color: var(--text2); font-size: 11px; text-align: right; }
+.hr-matrix td { padding: 6px 8px; text-align: center; border-radius: 4px; border: none; font-size: 14px; }
+.hr-cell { background: var(--bg); }
+.hr-up.hr-some { background: color-mix(in srgb, var(--st-healthy) calc(var(--hr-a) * 100%), var(--bg)); cursor: pointer; }
+.hr-down.hr-some { background: color-mix(in srgb, var(--st-dead) calc(var(--hr-a) * 100%), var(--bg)); cursor: pointer; }
+.hr-none.hr-some { background: var(--bg3); cursor: pointer; }
+.hr-some:hover { outline: 1px solid var(--text2); }
+.hr-cell strong { display: block; color: var(--text); }
+.hr-tb { display: block; font-size: 10px; color: var(--text2); }
+.hr-zero { color: var(--border); }
+.hr-same { color: var(--text2); background: var(--bg2); font-size: 12px; }

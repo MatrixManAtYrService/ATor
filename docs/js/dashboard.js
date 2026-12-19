@@ -506,11 +506,13 @@ async function parquetTrendSource(lastMs) {
       ms = Math.max(ms, first);  // nothing exists before the beginning of time
       let b, sql, label;
       if (ms >= ext.first_hour - HOURMS) {
-        [b] = await db.query(`select epoch_ms(ts)::DOUBLE t from (select distinct ts from ${pq('hourly.parquet')})
+        // Labelled with when the hour's kept scrape was taken (older rows: the hour's start).
+        [b] = await db.query(`select epoch_ms(ts)::DOUBLE t, coalesce(epoch_ms(scraped_at), epoch_ms(ts))::DOUBLE taken
+                              from ${T.hourly}
                               order by (epoch_ms(ts) <= ${ms} and ${ms} < epoch_ms(ts) + ${HOURMS}) desc, abs(epoch_ms(ts) - ${ms}) limit 1`);
         sql = `select t.btih, x.seeders::DOUBLE s, x.leechers::DOUBLE l from ${pq('hourly.parquet')} x join ${t} t using (tid)
                where epoch_ms(x.ts) = ${b.t}`;
-        label = new Date(b.t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+        label = new Date(b.taken).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
       } else if (ms >= ext.first_six) {
         [b] = await db.query(`select epoch_ms(ts)::DOUBLE t, strftime(ts, '%Y-%m') m from ${T.six}
                               order by (epoch_ms(ts) <= ${ms} and ${ms} < epoch_ms(ts) + ${6 * HOURMS}) desc,
@@ -529,6 +531,18 @@ async function parquetTrendSource(lastMs) {
       }
       const rows = await db.query(sql);
       return { label, counts: new Map(rows.map(r => [r.btih, { s: r.s, l: r.l }])) };
+    },
+    // The stored hourly sample taken nearest to `ms` (excluding the current hour,
+    // whose sample is the live snapshot): { at: its scrape time, counts } or null.
+    async hourlySampleNear(ms) {
+      const taken = `coalesce(epoch_ms(scraped_at), epoch_ms(ts) + ${HOURMS / 2})::DOUBLE`;  // older rows lack scraped_at
+      const [b] = await db.query(`select epoch_ms(ts)::DOUBLE t, ${taken} taken from ${T.hourly}
+                                  where ts < (select max(ts) from ${T.hourly})
+                                  order by abs(${taken} - ${ms}) limit 1`);
+      if (!b) return null;
+      const rows = await db.query(`select tt.btih, x.seeders::DOUBLE s from ${pq('hourly.parquet')} x
+                                   join ${pq('torrents.parquet')} tt using (tid) where epoch_ms(x.ts) = ${b.t}`);
+      return { at: b.taken, counts: new Map(rows.map(r => [r.btih, r.s])) };
     },
     // Seeders over time for a few torrents, from the finest tier covering
     // [from, to]: { series: Map(btih -> [{ t, v }]), bucket: averaging bucket in ms (0 for hourly) }.
@@ -639,6 +653,7 @@ function setTrendView(view, lastMs, source) {
     : 'Pick a time range above (a range button, or drag across a chart)';
   if (!on && currentTab === 'transitions') { currentTab = 'states'; applyTab(); }
   onTransitionsToggle();
+  renderReport();
 }
 
 async function onTransitionsToggle() {
@@ -876,3 +891,114 @@ function toggleSeedHistory() {
   if (!seedCollapsed) showSeedHistory();
 }
 applySeedCollapsed();
+
+/* Status report: how many torrents moved from each status to each other, as
+   counts only. With a time range chosen, over that range (start vs. end, as on
+   the Transitions tab); otherwise over about the last hour (the live snapshot
+   against the stored hourly sample taken nearest to an hour ago). */
+const REPORT_ORDER = ['dead', 'critical', 'endangered', 'healthy', 'unknown'];
+const RANK = { dead: 0, critical: 1, endangered: 2, healthy: 3 };  // unknown has no direction
+let reportTicket = 0;
+
+async function renderReport() {
+  const { source, view, lastMs } = transitions;
+  const pane = document.getElementById('hourly-report');
+  if (!source) return;
+  const mine = ++reportTicket;
+  const title = view ? 'Selected interval' : 'Last hour';
+  const say = (msg, failed) => {
+    pane.innerHTML = '<div class="sa-head"><div class="sa-title">' + title + '</div></div>' +
+      '<div class="sa-empty' + (failed ? ' sa-failed' : '') + '">' + (failed ? '' : '<span class="mini-spinner"></span>') + esc(msg) + '</div>';
+  };
+  if (!source.hourlySampleNear) return say('The status report needs the history store, which this data source doesn’t have.', true);
+  // start/end: btih -> status (end null: the live snapshot); the window, and how to name it.
+  let start, end, fromMs, toMs, windowText;
+  const timeFmt = t => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  try {
+    if (view) {
+      say('Comparing statuses at the start and end of the range…');
+      const endsNow = view.to >= lastMs - 30 * 6e4;
+      const [a, b] = await Promise.all([source.statusAt(view.from), endsNow ? null : source.statusAt(view.to - 1)]);
+      if (mine !== reportTicket) return;
+      start = btih => statusOf((a.counts.get(btih) || {}).s);
+      end = b ? (btih => statusOf((b.counts.get(btih) || {}).s)) : null;
+      [fromMs, toMs] = [view.from, view.to];
+      windowText = a.label + ' → ' + (b ? b.label : 'now') + ' (' + fmtInterval(view.to - view.from) + ')';
+    } else {
+      const sample = await source.hourlySampleNear(lastMs - 36e5);
+      if (mine !== reportTicket) return;
+      if (!sample) return say('Not enough history yet: the report needs a stored sample from an earlier hour than the latest scrape.');
+      start = btih => statusOf(sample.counts.get(btih));
+      end = null;
+      [fromMs, toMs] = [sample.at, lastMs];
+      windowText = timeFmt(sample.at) + ' → ' + timeFmt(lastMs) + ' (' + Math.round((lastMs - sample.at) / 6e4) + ' min)';
+    }
+  } catch (e) {
+    console.error('status report', e);
+    if (mine === reportTicket) say('Couldn’t load the status report: ' + (e.message || e), true);
+    return;
+  }
+
+  // from -> to -> { n, tb }
+  const m = {};
+  for (const f of REPORT_ORDER) { m[f] = {}; for (const t of REPORT_ORDER) m[f][t] = { n: 0, tb: 0 }; }
+  for (const r of allRows) {
+    const from = start(r.btih);
+    let to = end ? end(r.btih) : r.danger;
+    if (!(to in m)) to = 'unknown';
+    m[from][to].n++;
+    m[from][to].tb += (r.data_size_gb || 0) / 1024;
+  }
+  const tot = (pick, k) => { let x = 0; for (const f of REPORT_ORDER) for (const t of REPORT_ORDER) if (pick(f, t)) x += m[f][t][k]; return x; };
+  const improved = (f, t) => f in RANK && t in RANK && RANK[t] > RANK[f];
+  const worsened = (f, t) => f in RANK && t in RANK && RANK[t] < RANK[f];
+  const becameInc = (f, t) => t === 'dead' && f !== 'dead' && f !== 'unknown';
+  const leftInc = (f, t) => f === 'dead' && t !== 'dead' && t !== 'unknown';
+  const tbFmt = x => x < 10 ? x.toFixed(1) : Math.round(x).toLocaleString();
+
+  // Only show 'unknown' if anything involves it.
+  const order = REPORT_ORDER.filter(k => k !== 'unknown' || REPORT_ORDER.some(o => m[k][o].n || m[o][k].n));
+  const maxOff = Math.max(1, ...order.flatMap(f => order.filter(t => t !== f).map(t => m[f][t].n)));
+
+  let h = '<div class="sa-head"><div class="sa-title">' + title + '</div><div class="hr-window">' + esc(windowText) + '</div></div>' +
+    '<div class="hr-summary">' +
+      '<span><strong>' + tot(improved, 'n').toLocaleString() + '</strong> improved</span>' +
+      '<span><strong>' + tot(worsened, 'n').toLocaleString() + '</strong> worsened</span>' +
+      '<span><strong>' + tot(becameInc, 'n').toLocaleString() + '</strong> became incomplete (' + tbFmt(tot(becameInc, 'tb')) + ' TB)</span>' +
+      '<span><strong>' + tot(leftInc, 'n').toLocaleString() + '</strong> no longer incomplete (' + tbFmt(tot(leftInc, 'tb')) + ' TB)</span>' +
+    '</div>' +
+    '<table class="hr-matrix"><thead><tr><th class="hr-corner">from ↓ &nbsp; to →</th>' +
+    order.map(t => '<th><span class="badge badge-' + t + '">' + statusLabel(t) + '</span></th>').join('') + '</tr></thead><tbody>';
+  for (const f of order) {
+    h += '<tr><th><span class="badge badge-' + f + '">' + statusLabel(f) + '</span></th>';
+    for (const t of order) {
+      const c = m[f][t];
+      if (f === t) { h += '<td class="hr-same" title="Stayed ' + statusLabel(f) + '">' + c.n.toLocaleString() + '</td>'; continue; }
+      const dir = improved(f, t) ? 'up' : worsened(f, t) ? 'down' : 'none';
+      const strength = c.n ? 0.12 + 0.38 * Math.sqrt(c.n / maxOff) : 0;
+      const tip = statusLabel(f) + ' → ' + statusLabel(t) + ': ' + c.n.toLocaleString() + ' torrents, ' + tbFmt(c.tb) + ' TB' +
+        (c.n ? ' · click to list them' : '');
+      h += '<td class="hr-cell hr-' + dir + (c.n ? ' hr-some' : '') + '" style="--hr-a:' + strength.toFixed(2) + '"' +
+        (c.n ? ' data-from="' + f + '" data-to="' + t + '"' : '') + ' title="' + esc(tip) + '">' +
+        (c.n ? '<strong>' + c.n.toLocaleString() + '</strong><span class="hr-tb">' + tbFmt(c.tb) + ' TB</span>' : '<span class="hr-zero">0</span>') + '</td>';
+    }
+    h += '</tr>';
+  }
+  pane.innerHTML = h + '</tbody></table>';
+  pane.dataset.from = fromMs;
+  pane.dataset.to = toMs;
+  pane.dataset.custom = view ? '' : '1';  // the last-hour window isn't the page's range yet
+}
+
+// A cell opens Transitions for that window and that from -> to.
+document.getElementById('hourly-report').addEventListener('click', e => {
+  const cell = e.target.closest('td[data-from]');
+  if (!cell || !trendZoom) return;
+  const pane = document.getElementById('hourly-report');
+  setBank('f-old', cell.dataset.from);
+  setBank('f-new', cell.dataset.to);
+  if (pane.dataset.custom) trendZoom.to(+pane.dataset.from, +pane.dataset.to);  // make the last hour the range
+  setTab('transitions');
+  render();
+  document.querySelector('.tabs').scrollIntoView({ block: 'start', behavior: 'smooth' });
+});

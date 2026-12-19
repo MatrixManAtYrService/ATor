@@ -11,7 +11,8 @@ Tables (all times UTC):
   hourly            ts, tid, seeders, leechers, completed       (last 7 full days + today)
   sixhourly         ts, tid, seeders_min/avg/max, leechers_avg, completed_max   (90 days)
   daily             day, tid, (same as sixhourly)
-  status_hourly     ts, total, scraped, dead..healthy, dead_tb..healthy_tb, total_tb
+  status_hourly     ts, total, scraped, dead..healthy, dead_tb..healthy_tb, total_tb,
+                    scraped_at (when the hour's kept scrape, its latest, was taken)
   status_sixhourly  ts, (same, each the bucket's average of its hourly rows), samples
   status_daily      day, (same), samples
 
@@ -64,7 +65,9 @@ create table if not exists daily (
   leechers_avg DOUBLE, completed_max INTEGER, primary key (day, tid));
 create table if not exists status_hourly (
   ts TIMESTAMP primary key, {', '.join(c + ' INTEGER' for c in COUNT_COLS)},
-  {', '.join(c + ' DOUBLE' for c in TB_COLS)});
+  {', '.join(c + ' DOUBLE' for c in TB_COLS)}, scraped_at TIMESTAMP);
+-- stores made before scraped_at existed
+alter table status_hourly add column if not exists scraped_at TIMESTAMP;
 create table if not exists status_sixhourly (
   ts TIMESTAMP primary key, {', '.join(c + ' INTEGER' for c in COUNT_COLS)},
   {', '.join(c + ' DOUBLE' for c in TB_COLS)}, samples INTEGER);
@@ -90,10 +93,11 @@ class Store:
     def add_status(self, stats):
         """One scrape's aggregate stats (generate_json's 'stats' dict)."""
         cols = COUNT_COLS + TB_COLS
+        t = parse_ts(stats["scrape_time"])
         self.con.execute(
-            f"insert or replace into status_hourly (ts, {', '.join(cols)}) "
-            f"values (date_trunc('hour', ?::TIMESTAMP), {', '.join('?' for _ in cols)})",
-            [parse_ts(stats["scrape_time"])] + [stats.get(c) for c in cols])
+            f"insert or replace into status_hourly (ts, {', '.join(cols)}, scraped_at) "
+            f"values (date_trunc('hour', ?::TIMESTAMP), {', '.join('?' for _ in cols)}, ?)",
+            [t] + [stats.get(c) for c in cols] + [t])
 
     def ingest_snapshot(self, snapshot_path):
         """A generate_json swarm_triage.json: per-torrent counts plus its stats."""

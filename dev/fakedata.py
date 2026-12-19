@@ -104,7 +104,7 @@ def build(store, days, total):
               [start, max(cut, start.replace(minute=0, second=0, microsecond=0)), now])
 
     # Aggregates, by the same thresholds generate_json uses.
-    def status_select(time_col, seeders, table, extra=""):
+    def status_select(time_col, seeders, table, extra=""):  # extra: trailing columns
         return f"""select {time_col},
               count(*), count({seeders}),
               count(*) filter ({seeders} = 0), count(*) filter ({seeders} between 1 and 2),
@@ -115,7 +115,7 @@ def build(store, days, total):
               round(sum(size_gb) filter ({seeders} > 5) / 1024, 1),
               round(sum(size_gb) / 1024, 1){extra}
             from {table} join torrents using (tid) group by 1"""
-    c.execute("insert into status_hourly " + status_select("ts", "seeders", "hourly"))
+    c.execute("insert into status_hourly " + status_select("ts", "seeders", "hourly", ", least(any_value(ts) + interval 57 minute, '" + now.strftime('%Y-%m-%d %H:%M:%S') + "'::TIMESTAMP)"))
     c.execute("insert into status_sixhourly " + status_select("ts", "round(seeders_avg)", "sixhourly", ", 6"))
     c.execute("insert into status_daily " + status_select("day", "round(seeders_avg)", "daily", ", 24"))
     store.compact(now)
@@ -147,6 +147,7 @@ def snapshot(store):
     cols = [d[0] for d in c.execute("select * from status_hourly limit 0").description]
     stats = dict(zip(cols, c.execute("select * from status_hourly where ts = ?", [last]).fetchall()[0]))
     stats.pop("ts")
+    stats.pop("scraped_at", None)
     stats["scrape_time"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     return {"rows": out, "stats": stats}
 
@@ -164,6 +165,7 @@ def history_lines(store):
             d = dict(zip(cols, row))
             t = d.pop(tcol)
             d.pop("samples", None)
+            d.pop("scraped_at", None)
             t = datetime(t.year, t.month, t.day, 12) if table == "status_daily" else t
             d["scrape_time"] = t.strftime("%Y-%m-%dT%H:%M:%SZ")
             out.append(json.dumps(d))
