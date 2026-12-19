@@ -350,13 +350,15 @@ const STATUS_SERIES = [
   { key: 'healthy', label: 'Healthy', color: 'var(--st-healthy)', info: 'More than 5 seeders' },
 ];
 // With per-count data (s1..s5): a discrete step for each seeder count below
-// healthy, orange (1, critical) to yellow (5, endangered).
+// healthy, from orange (1) through yellow (3) toward green (5 is a yellow-green
+// still clearly short of healthy's).
 const STEP_SERIES = (() => {
-  const a = [0xf1, 0x91, 0x00], b = [0xff, 0xe2, 0x55];  // --st-critical to --st-endangered
+  const orange = [0xf1, 0x91, 0x00], yellow = [0xff, 0xe2, 0x55], green = [0x2e, 0x9e, 0x3d];  // --st-critical, --st-endangered, --st-healthy
+  const lerp = (x, y, f) => '#' + x.map((v, j) => Math.round(v + (y[j] - v) * f).toString(16).padStart(2, '0')).join('');
+  const colorFor = k => k <= 3 ? lerp(orange, yellow, (k - 1) / 2) : lerp(yellow, green, (k - 3) * 0.3);
   const steps = [1, 2, 3, 4, 5].map(k => {
-    const f = (k - 1) / 4;
     return { key: 's' + k, label: k + (k === 1 ? ' seeder' : ' seeders'), divider: false,
-      color: '#' + a.map((v, j) => Math.round(v + (b[j] - v) * f).toString(16).padStart(2, '0')).join(''),
+      color: colorFor(k),
       info: (k <= 2 ? 'Critical' : 'Endangered') + ': exactly ' + k + (k === 1 ? ' seeder' : ' seeders') };
   });
   return [STATUS_SERIES[0], STATUS_SERIES[1], ...steps, STATUS_SERIES[4]];
