@@ -102,6 +102,9 @@
     <input type="number" id="f-max" placeholder="Max GB" style="width:85px" oninput="render()">
     <input type="number" id="f-anna-min" placeholder="Min Score" step="any" style="width:95px" oninput="render()">
     <input type="number" id="f-anna-max" placeholder="Max Score" step="any" style="width:95px" oninput="render()">
+    <label class="filter-check" id="f-transitions-wrap">
+      <input type="checkbox" id="f-transitions" disabled onchange="onTransitionsToggle()"> Transitions only
+    </label>
     <select id="f-sort" onchange="render()">
       <option value="seeders_asc">Seeders &uarr; (most urgent)</option>
       <option value="seeders_desc">Seeders &darr;</option>
@@ -125,7 +128,8 @@
   <div class="table-wrap" id="table-wrap" style="display:none">
     <table>
       <thead><tr>
-        <th data-col="danger" onclick="setSort('danger')">Status <span class="icon icon-info th-info" title="Danger level based on live seeder count: dead (0), critical (1-2), endangered (3-5), healthy (>5)"></span></th>
+        <th data-col="old_danger" id="th-old-status" onclick="setSort('old_danger')" hidden>Old status <span class="icon icon-info th-info" title="Status at the start of the selected time range"></span></th>
+        <th data-col="danger" id="th-status" onclick="setSort('danger')"><span id="th-status-label">Status</span> <span class="icon icon-info th-info" title="Danger level based on live seeder count: dead (0), critical (1-2), endangered (3-5), healthy (>5)"></span></th>
         <th data-col="live_seeders" onclick="setSort('live_seeders')">Seeders <span class="icon icon-info th-info" title="Current number of people seeding the complete torrent"></span></th>
         <th data-col="change" onclick="setSort('change')">Change <span class="icon icon-info th-info" title="Seeder count change since last scrape (every 6 hours)"></span></th>
         <th data-col="live_leechers" onclick="setSort('live_leechers')">Leechers <span class="icon icon-info th-info" title="People currently downloading or sharing partial data"></span></th>

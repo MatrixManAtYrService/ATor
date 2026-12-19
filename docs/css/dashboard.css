@@ -143,3 +143,9 @@ tr.danger-healthy { border-left: 3px solid var(--green); }
   .bulk-actions { flex-direction: column; }
   .bulk-actions .btn { width: 100%; }
 }
+
+/* "Transitions only" filter */
+.filter-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); white-space: nowrap; cursor: pointer; }
+.filter-check.disabled { color: var(--text2); cursor: not-allowed; }
+.filter-check input { margin: 0; }
+.transition-arrow { color: var(--text2); margin: 0 2px; }
