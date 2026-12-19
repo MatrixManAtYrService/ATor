@@ -490,7 +490,13 @@ async function parquetTrendSource(lastMs) {
   // seeded from older aggregate history), so per-torrent lookups use its own span.
   const pt = Object.fromEntries((await db.query(`select tier, epoch_ms(first_ts)::DOUBLE f from ${pq('extent.parquet')}`))
     .map(r => [r.tier, r.f]));
-  const ptFirst = Math.min(pt.hourly ?? Infinity, pt.sixhourly ?? Infinity, pt.daily ?? Infinity);
+  // The earliest per-torrent sample, from the finest tier that holds it. A day's
+  // row is stamped with the day's start, so it looks earlier than the hour or
+  // 6-hour bucket it was built from; prefer the finer tier when it covers it.
+  const H6 = 6 * HOURMS, D = 24 * HOURMS;
+  const ptFirst = pt.hourly != null && pt.hourly < (pt.sixhourly ?? Infinity) + H6 && pt.hourly < (pt.daily ?? Infinity) + D ? pt.hourly
+    : pt.sixhourly != null && pt.sixhourly < (pt.daily ?? Infinity) + D ? pt.sixhourly
+    : pt.daily;
   // Hourly rows are stamped with their hour's start, but the latest one is the
   // current snapshot: plot it at the scrape time so the bands reach "now".
   const hourlyT = `case when ts = (select max(ts) from ${T.hourly}) then ${lastMs}::DOUBLE else epoch_ms(ts)::DOUBLE end`;
