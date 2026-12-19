@@ -16,7 +16,7 @@ a:hover { text-decoration: underline; }
 /* Data freshness badge (in the nav) */
 .corner {
   position: fixed; top: 10px; right: 16px; z-index: 10;
-  display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 2px;
 }
 .report-bugs { font-size: 12px; color: var(--text2); padding: 0 6px; }
 .report-bugs:hover { color: var(--blue); }

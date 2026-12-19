@@ -98,11 +98,12 @@ function showAsOf(isoStr, sourceLabel) {
 }
 
 // The top-right corner: the "Data as of" badge (filled by showAsOf) and, under
-// it, where to report bugs.
+// it, where to report a bug and a tip jar.
 function injectAsOf() {
   const corner = document.createElement('div');
   corner.className = 'corner';
   corner.innerHTML = '<span id="as-of" class="as-of" hidden></span>' +
-    '<a class="report-bugs" href="https://github.com/MatrixManAtYrService/ATor/issues">report bugs here</a>';
+    '<a class="report-bugs" href="https://github.com/MatrixManAtYrService/ATor/issues">report a bug</a>' +
+    '<a class="report-bugs" href="https://ko-fi.com/matrixmanatyrservice">buy me a coffee</a>';
   document.body.prepend(corner);
 }
