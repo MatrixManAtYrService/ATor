@@ -181,6 +181,8 @@ th.plot-col[hidden] { display: none; }
 .threshold output { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; min-width: 6em; margin-right: 8px; }
 .threshold-edge { opacity: 0.7; }
 .threshold-edge { font-variant-numeric: tabular-nums; }
+.cohort-ramp { display: inline-block; width: 120px; height: 10px; border-radius: 2px; }
+.cohort-end { color: var(--text); font-variant-numeric: tabular-nums; }
 .chart-tabs { margin: 0 auto 0 0; border-bottom: none; }
 .chart-opts { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; }
 .chart-opt { display: inline-flex; align-items: center; gap: 5px; text-transform: none; letter-spacing: 0; font-weight: 500; cursor: pointer; }

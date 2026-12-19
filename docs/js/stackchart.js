@@ -7,6 +7,10 @@
  *                               // blend: true fades this band into the one above (no crisp edge)
  *   bandLabels: false,          // leave the band names off the plot (the legend still has them)
  *   legendBottomFirst: true,    // legend in stack order from the bottom band (default: top first)
+ *   legendFilter: s => bool,    // which series get a legend item (default: all)
+ *   legendExtra: Node,          // appended to the legend (e.g. a key for the series left out)
+ *   dividerWidth: px,           // the lines between bands (default 2)
+ *   tipSkipZero: true,          // leave bands at 0 out of the hover tooltip
  *                               // drops the line between this band and the one above
  *   points: [{ t: Date, v: { key: number }, span? }],   // any spacing; x is real time;
  *                               // span (ms): the point summarizes a bucket that long, centred on t
@@ -135,6 +139,7 @@
     const now = opts.latest || (last && last.v);
     const legend = el('div', 'sa-legend', root);
     for (const s of opts.legendBottomFirst ? series : series.slice().reverse()) {
+      if (opts.legendFilter && !opts.legendFilter(s)) continue;
       const item = el('span', 'sa-legend-item', legend);
       const sw = el('span', 'sa-swatch', item); sw.style.background = s.color;
       el('strong', null, item, now ? fmt(now[s.key] || 0) : '—');
@@ -146,6 +151,8 @@
         i.setAttribute('role', 'img');
       }
     }
+
+    if (opts.legendExtra) legend.appendChild(opts.legendExtra);
 
     const plotWrap = el('div', 'sa-plot', root);
     const tip = el('div', 'sa-tip', plotWrap); tip.hidden = true;
@@ -256,7 +263,7 @@
       series.slice(0, -1).forEach((s, i) => {
         if (s.divider === false) return;
         svg('polyline', { points: xs.map((xx, j) => `${xx},${y(stacks[j][i][1])}`).join(' '),
-          fill: 'none', stroke: SURFACE, 'stroke-width': 2, 'stroke-linejoin': 'round' }, bands);
+          fill: 'none', stroke: SURFACE, 'stroke-width': opts.dividerWidth || 2, 'stroke-linejoin': 'round' }, bands);
       });
 
       // Only points inside the plot answer hover and carry the end labels.
@@ -294,6 +301,7 @@
         tip.textContent = '';
         el('div', 'sa-tip-time', tip, pointTime(dp[j]));
         for (const s of series.slice().reverse()) {
+          if (opts.tipSkipZero && !dp[j].v[s.key]) continue;
           const row = el('div', 'sa-tip-row', tip);
           const key = el('span', 'sa-tip-key', row); key.style.background = s.color;
           el('strong', null, row, fmt(dp[j].v[s.key] || 0));
