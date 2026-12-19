@@ -2,8 +2,6 @@
   --bg: #0d1117; --bg2: #161b22; --bg3: #21262d; --border: #30363d;
   --text: #e6edf3; --text2: #8b949e; --red: #f85149; --orange: #d29922;
   --yellow: #e3b341; --green: #3fb950; --blue: #58a6ff; --purple: #bc8cff;
-  /* Status colors, validated as adjacent stacked bands on --bg2 (CVD and normal vision). */
-  --st-dead: #d63336; --st-critical: #f19100; --st-endangered: #ffe255; --st-healthy: #2e9e3d;
   --critwhite: #ffffff; --critred: #d30000; --critorange: #ec5200; --crityellow: #dfd400; --critgreen: #00c524;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -60,10 +58,10 @@ a:hover { text-decoration: underline; }
 
 /* Badges */
 .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 600; }
-.badge-dead { background: color-mix(in srgb, var(--st-dead) 16%, transparent); color: var(--st-dead); }
-.badge-critical { background: color-mix(in srgb, var(--st-critical) 16%, transparent); color: var(--st-critical); }
-.badge-endangered { background: color-mix(in srgb, var(--st-endangered) 16%, transparent); color: var(--st-endangered); }
-.badge-healthy { background: color-mix(in srgb, var(--st-healthy) 16%, transparent); color: var(--st-healthy); }
+.badge-dead { background: #f8514922; color: var(--red); }
+.badge-critical { background: #d2992222; color: var(--orange); }
+.badge-endangered { background: #e3b34122; color: var(--yellow); }
+.badge-healthy { background: #3fb95022; color: var(--green); }
 .badge-unknown { background: var(--bg3); color: var(--text2); }
 
 /* Buttons */
