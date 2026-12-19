@@ -286,6 +286,16 @@ const STATUS_SERIES = [
   { key: 'healthy', label: 'Healthy', color: 'var(--st-healthy)' },
 ];
 
+// Until the charts are drawn, their placeholders say what they're waiting on.
+function trendStatus(msg, failed) {
+  for (const id of ['chart-torrents', 'chart-tb']) {
+    const el = document.getElementById(id);
+    if (el.classList.contains('sa')) continue;  // already drawn
+    el.innerHTML = '<div class="sa-empty' + (failed ? ' sa-failed' : '') + '">' +
+      (failed ? '' : '<span class="mini-spinner"></span>') + esc(msg) + '</div>';
+  }
+}
+
 let trendHashListener = null;
 async function renderTrendCharts(current) {
   const css = getComputedStyle(document.documentElement);
@@ -300,7 +310,10 @@ async function renderTrendCharts(current) {
   } catch (e) {
     console.warn('trend charts: falling back to history.jsonl', e);
   }
-  if (!source) source = await jsonlTrendSource(current);
+  if (!source) {
+    trendStatus('The history store isn\u2019t available; loading the plain history (history.jsonl)\u2026');
+    source = await jsonlTrendSource(current);
+  }
   const firstMs = source.first;
 
   // Choosing an interval (a range button other than All, or a drag) also opens
@@ -366,7 +379,14 @@ async function renderTrendCharts(current) {
         fmtEdge(view.from, withTime) + ' – ' + fmtEdge(view.to, withTime);
     }
     const mine = ++ticket;
-    const rows = await source.rows(view.from, view.to);
+    trendStatus('Querying the history for this range\u2026');
+    let rows;
+    try {
+      rows = await source.rows(view.from, view.to);
+    } catch (e) {
+      console.error('trend charts', e);
+      return trendStatus('Couldn\u2019t load the history: ' + (e.message || e), true);
+    }
     if (mine !== ticket) return;  // a later click won
     const pts = pick => rows.map(r => ({ t: new Date(r.t), span: r.span, v: pick(r) }));
     const common = {
@@ -404,9 +424,20 @@ const HOURMS = 36e5;
 // latest hourly row stands for "now". One bucket either side of the view is
 // included so the bands reach its edges.
 async function parquetTrendSource(lastMs) {
+  trendStatus('Loading the query engine\u2026');
   const db = await import(SITE_ROOT + 'js/db.js');
+  trendStatus('Looking for the history files\u2026');
   const base = await db.parquetBase();
   if (!base) return null;
+  const host = new URL(base).host;
+  const mb = n => (n / 1048576).toFixed(1);
+  // bytesTotal is the compressed download size but bytesLoaded counts what's been
+  // decompressed, so only the running count is meaningful.
+  db.onProgress(p => trendStatus('Loading the query engine (DuckDB-WASM): ' + mb(p.bytesLoaded) + ' MB so far\u2026'));
+  trendStatus('Loading the query engine (DuckDB-WASM)\u2026');
+  await db.ready();
+  db.onProgress(null);
+  trendStatus('Reading the history\u2019s time span from ' + host + '\u2026');
   // ?v= ties each file to this snapshot, so a refresh never reads stale bytes.
   const pq = name => `read_parquet('${base}${name}?v=${lastMs}')`;
   const T = { hourly: pq('status_hourly.parquet'), six: pq('status_sixhourly.parquet'), daily: pq('status_daily.parquet') };

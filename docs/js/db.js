@@ -11,6 +11,13 @@
 import * as duckdb from 'https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.32.0/+esm';
 
 let connPromise;
+let progressFn = null;
+
+// Called while the engine downloads: ({ bytesLoaded, bytesTotal }) => void.
+export function onProgress(fn) { progressFn = fn; }
+
+// Resolves once the engine is downloaded and running.
+export function ready() { return connect(); }
 
 function connect() {
   if (!connPromise) {
@@ -20,7 +27,7 @@ function connect() {
       const workerUrl = URL.createObjectURL(
         new Blob([`importScripts("${bundle.mainWorker}");`], { type: 'text/javascript' }));
       const db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), new Worker(workerUrl));
-      await db.instantiate(bundle.mainModule, bundle.pthreadWorker);
+      await db.instantiate(bundle.mainModule, bundle.pthreadWorker, p => progressFn && progressFn(p));
       URL.revokeObjectURL(workerUrl);
       return db.connect();
     })();

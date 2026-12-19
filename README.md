@@ -2,41 +2,11 @@
 
 **Browse it:** [https://matrixmanatyrservice.github.io/ATor/](https://matrixmanatyrservice.github.io/ATor/)
 
-A browser for the history of the torrent swarm that holds Anna's Archive: how
-many torrents are in each state, how that has changed, and which torrents
-changed state in any window of time you pick.
+A browser for the history of the torrent swarm that holds Anna's Archive.
 
-**For triage, go upstream.** This is a fork of
-[Project-ELYX/ATor](https://github.com/Project-ELYX/ATor), whose
-[dashboard](https://Project-ELYX.github.io/ATor/) is the place to decide what
-to seed: its seed generator, book search, trends and how-to-help guide live
-there, not here. This page is a supplement to it. The scraper and ranking it
-uses are upstream's, unchanged.
-
-## What it shows
-
-- **Two stacked charts**, torrent count and terabytes, of the swarm by status
-  over time. They share one time axis: hovering or dragging in one shows in
-  both.
-- **A time range**: 1D, 1W, 1M, 6M or All, or drag across a chart to zoom into
-  any window (double-click or *Zoom out* to go back).
-- **States**: every torrent as of the latest scrape, filterable by name,
-  status, source, type, size and Anna's score.
-- **Transitions**: the torrents whose status at the start of the chosen range
-  differs from their status at its end, filtered by old and new status.
-  Choosing a range opens this tab. Clicking a row shows that torrent on the
-  States tab, filtered to its collection and size, so you can widen from
-  there.
-- **Links**: the range, tab and every filter are in the URL, so any view can be
-  shared.
-- **Auto-refresh** (on by default): new data appears about a minute after each
-  scrape.
-
-Statuses, by seeders of the whole torrent: **incomplete** (0: nobody is
-seeding all of it, though peers may hold parts), **critical** (1–2),
-**endangered** (3–5), **healthy** (more than 5). Only incomplete vs. seeded is
-a real line; the others are conventions. (In the data files and in links,
-incomplete is still called `dead`, as upstream names it.)
+This is a fork of [Project-ELYX/ATor](https://github.com/Project-ELYX/ATor).
+Their [dashboard](https://Project-ELYX.github.io/ATor/) has much more to offer.
+This one just focuses on visualizing the health of the swarm over time (or during particular time intervals).
 
 ## Where the data comes from
 
@@ -47,20 +17,18 @@ browser:                https://peerwise.observer/  →  fallback: upstream's 6-
 ```
 
 - A seedbox runs upstream's scraper against the tracker every 15 minutes
-  (about 2 minutes for all ~25,000 torrents) and ranks the result with
-  upstream's `generate_json.py`. A scrape that reached fewer than 90% of
-  torrents is not published, so a bad run never replaces good data.
+  (it takes about 2 minutes for all ~25,000 torrents) and ranks the result with
+  upstream's `generate_json.py`.
+
 - Each scrape is added to a history store (`helper/store.py`, a DuckDB file on
   the seedbox) that keeps, per torrent and per status, **hourly data for the
   last 7 days, 6-hourly for the last 90, and daily for everything**. It's
-  published as Parquet alongside the latest snapshot (`swarm_triage.json`) and
-  a JSON-lines history (`history.jsonl`), to a Cloudflare R2 bucket served at
-  [peerwise.observer](https://peerwise.observer/history.jsonl).
+  published as Parquet files.
+
 - The page queries the Parquet files in the browser with DuckDB-WASM, reading
   only the byte ranges it needs: each range and zoom is a query against the
-  finest tier that covers it. If that can't load, it falls back to
-  `history.jsonl`, and if the bucket is unreachable, to upstream's
-  [data branch](https://github.com/Project-ELYX/ATor/tree/data).
+  finest tier that covers it.
+
 - Visitors only ever read static files from the bucket; they never contact the
   seedbox.
 
@@ -104,6 +72,7 @@ URL and a CORS policy that allows your Pages origin (R2 here).
    ```
    Run `sudo loginctl enable-linger <user>` once on the machine so the service
    keeps running after you log out.
+
 3. Point `LIVE_DATA_BASE` in `docs/js/shared.js` at the bucket's public URL.
 
 Logs are in `~/.local/state/ator/live.log`; the last cycle's result is in
