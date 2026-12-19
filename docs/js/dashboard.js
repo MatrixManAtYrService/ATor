@@ -621,8 +621,9 @@ async function renderTrendCharts(current) {
     bar.style.background = cs.length > 1 ? 'linear-gradient(to right, ' + cs.map(s => s.color).join(', ') + ')' : cs[0].color;
     const lab = (t, cls) => { const e = document.createElement('span'); e.className = cls || 'sa-legend-label'; e.textContent = t; return e; };
     // Like the entry above: the color (here a range, with its ends), the count, the label.
-    key.append(lab(cohortLabel(cohortMonths[0]), 'cohort-end'), bar,
-      lab(cohortLabel(cohortMonths[cohortMonths.length - 1]), 'cohort-end'), strong, lab('Last seen'));
+    const range = lab('', 'cohort-range');
+    range.append(lab(cohortLabel(cohortMonths[0]), 'cohort-end'), bar, lab(cohortLabel(cohortMonths[cohortMonths.length - 1]), 'cohort-end'));
+    key.append(range, strong, lab('Last seen'));
     return { chartSeries, data, key };
   }
 
