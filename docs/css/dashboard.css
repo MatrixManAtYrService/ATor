@@ -104,6 +104,8 @@ th.sort-desc::after { content: ' \25BC'; color: var(--blue); }
 td { padding: 5px 6px; border-bottom: 1px solid var(--border); font-size: 13px; white-space: nowrap; }
 td.name-col { white-space: normal; word-break: break-all; max-width: 350px; font-size: 12px; }
 tr:hover { background: var(--bg2); }
+tr.jump-row { cursor: pointer; }
+tr.jump-row:hover td.name-col { text-decoration: underline; }
 tr.danger-dead { border-left: 3px solid var(--red); }
 tr.danger-critical { border-left: 3px solid var(--orange); }
 tr.danger-endangered { border-left: 3px solid var(--yellow); }

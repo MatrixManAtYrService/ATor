@@ -189,7 +189,8 @@ function renderPage() {
     var swarmLabel = { fragment: 'fragments', 'supply-limited': 'need seeds', stable: 'stable', gone: 'gone' }[r.swarm_state] || '\u2014';
     const t = transitionsActive() && transitions.map.get(r.btih);
     const badge = d => '<span class="badge badge-' + d + '">' + d + '</span>';
-    h += '<tr class="danger-' + (t ? t.new : r.danger) + '">' +
+    h += '<tr class="danger-' + (t ? t.new : r.danger) + (t ? ' jump-row' : '') + '" data-i="' + i + '"' +
+      (t ? ' title="Show this torrent on the States tab"' : '') + '>' +
       (t ? '<td>' + badge(t.old) + '</td><td>' + badge(t.new) + '</td>' : '<td>' + badge(r.danger) + '</td>') +
       '<td>' + (r.live_seeders >= 0 ? r.live_seeders : '\u2014') + '</td>' +
       '<td>' + chgHtml + '</td>' +
@@ -711,3 +712,22 @@ function setHelpCollapsed(collapsed) {
   try { localStorage.setItem('ator.helpCollapsed', collapsed ? '1' : '0'); } catch (e) { /* private mode */ }
 }
 try { if (localStorage.getItem('ator.helpCollapsed') === '1') setHelpCollapsed(true); } catch (e) { /* private mode */ }
+
+/* On the Transitions tab, clicking a row opens States with that torrent's
+   search, current status, source and type filled in, which usually leaves just
+   that torrent; clearing filters widens it from there. The jump gets its own
+   history entry, so Back returns to the transitions list. */
+document.getElementById('tbody').addEventListener('click', e => {
+  if (currentTab !== 'transitions' || e.target.closest('button, a')) return;
+  const tr = e.target.closest('tr[data-i]');
+  const r = tr && filtered[+tr.dataset.i];
+  if (!r) return;
+  history.pushState(null, '', location.href);
+  document.getElementById('f-search').value = r.name;
+  document.getElementById('f-danger').value = r.danger;
+  document.getElementById('f-source').value = r.source;
+  document.getElementById('f-type').value = r.is_metadata ? 'metadata' : 'content';
+  for (const id of ['f-min', 'f-max', 'f-anna-min', 'f-anna-max']) document.getElementById(id).value = '';
+  setTab('states');
+  document.querySelector('.tabs').scrollIntoView({ block: 'start', behavior: 'smooth' });
+});
