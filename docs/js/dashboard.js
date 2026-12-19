@@ -418,7 +418,8 @@ function setCohortMonths(firstMs, lastMs) {
   cohortMonths = [];
   weeksFrom = Math.max(mondayOf(lastMs) - (WEEKS - 1) * 7 * 864e5, mondayOf(firstMs));
   const d = new Date(firstMs);
-  for (let t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); t < weeksFrom;
+  // Months only for history before the weeks (not the days before it began).
+  if (firstMs < weeksFrom) for (let t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); t < weeksFrom;
        t = Date.UTC(new Date(t).getUTCFullYear(), new Date(t).getUTCMonth() + 1, 1))
     cohortMonths.push(monthOf(t));
   for (let t = weeksFrom; t <= lastMs; t += 7 * 864e5) cohortMonths.push(cohortOf(t));
