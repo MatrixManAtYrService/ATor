@@ -332,6 +332,7 @@ function trendStatus(msg, failed) {
 }
 
 let trendHashListener = null;
+let trendZoom = null;  // { to(fromMs, toMs), out() } once the trend charts are up
 async function renderTrendCharts(current) {
   const css = getComputedStyle(document.documentElement);
   const resolve = c => c.startsWith('var(') ? css.getPropertyValue(c.slice(4, -1)).trim() : c;
@@ -374,6 +375,11 @@ async function renderTrendCharts(current) {
   });
   bar.hidden = ranges.length < 2;
   const zoomOut = () => { if (stack.length > 1) stack.pop(); else stack = [preset('All', lastMs - firstMs)]; show(); };
+  // Other charts on the page (the seeders chart) zoom the same view, without changing tab.
+  trendZoom = {
+    to: (from, to) => { stack.push({ label: 'custom', custom: true, from, to }); show(); },
+    out: zoomOut,
+  };
   document.getElementById('range-zoom-out').onclick = zoomOut;
 
   const fmtEdge = (t, withTime) => new Date(t).toLocaleString(undefined, withTime
@@ -836,6 +842,8 @@ async function showSeedHistory() {
   if (mine !== seedTicket) return;  // the list or range changed meanwhile
   lineChart(body, {
     domain: [from, to],
+    onBrush: (a, b) => trendZoom && trendZoom.to(a, b),
+    onReset: () => trendZoom && trendZoom.out(),
     bucketMs: res.bucket,
     series: rows.map((r, i) => ({ key: r.btih, label: r.name, color: color(r, i), points: res.series.get(r.btih) || [] })),
   });

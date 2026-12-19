@@ -7,6 +7,8 @@
  *   domain: [fromMs, toMs],
  *   fmt: n => string,           // value formatter (default: rounded number)
  *   bucketMs: number,           // points summarize buckets this long, centred on t (0: instants)
+ *   onBrush: (fromMs, toMs) => void,   // drag across the plot to choose a range
+ *   onReset: () => void,        // double-click the plot
  * })
  *
  * A legend names each series (identity never rests on color alone); hovering
@@ -120,9 +122,39 @@
 
       const cross = svg('line', { y1: M.top, y2: M.top + ih, class: 'sa-cross', visibility: 'hidden' }, svgEl);
       const dots = series.map(s => svg('circle', { r: 4, fill: s.color, stroke: 'var(--bg2)', 'stroke-width': 2, visibility: 'hidden' }, svgEl));
-      const hit = svg('rect', { x: M.left, y: M.top, width: iw, height: ih, fill: 'transparent' }, svgEl);
+      const brush = svg('rect', { y: M.top, height: ih, class: 'sa-brush', visibility: 'hidden' }, svgEl);
+      const hit = svg('rect', { x: M.left, y: M.top, width: iw, height: ih, fill: 'transparent', class: 'sa-hit' }, svgEl);
       const inView = times.filter(t => t >= t0 && t <= t1);
+      const clampPx = e => Math.max(M.left, Math.min(M.left + iw, e.clientX - svgEl.getBoundingClientRect().left));
+      const tAt = px => t0 + ((px - M.left) / iw) * (t1 - t0);
+      const hideHover = () => {
+        cross.setAttribute('visibility', 'hidden'); tip.hidden = true;
+        for (const d of dots) d.setAttribute('visibility', 'hidden');
+      };
+      let dragFrom = null;
+      hit.addEventListener('pointerdown', e => {
+        if (!opts.onBrush || e.button !== 0) return;
+        dragFrom = clampPx(e);
+        hit.setPointerCapture(e.pointerId);
+      });
+      hit.addEventListener('pointerup', e => {
+        if (dragFrom === null) return;
+        const a = dragFrom, b2 = clampPx(e);
+        dragFrom = null;
+        brush.setAttribute('visibility', 'hidden');
+        if (Math.abs(b2 - a) >= 8) opts.onBrush(tAt(Math.min(a, b2)), tAt(Math.max(a, b2)));
+      });
+      hit.addEventListener('pointercancel', () => { dragFrom = null; brush.setAttribute('visibility', 'hidden'); });
+      hit.addEventListener('dblclick', () => opts.onReset && opts.onReset());
       hit.addEventListener('pointermove', e => {
+        if (dragFrom !== null) {
+          const at = clampPx(e);
+          hideHover();
+          brush.setAttribute('x', Math.min(dragFrom, at));
+          brush.setAttribute('width', Math.abs(at - dragFrom));
+          brush.setAttribute('visibility', 'visible');
+          return;
+        }
         if (!inView.length) return;
         const px = e.clientX - svgEl.getBoundingClientRect().left;
         let best = inView[0];
@@ -146,10 +178,7 @@
         tip.style.left = (x(best) + 12 + tw > W ? x(best) - 12 - tw : x(best) + 12) + 'px';
         tip.style.top = M.top + 'px';
       });
-      hit.addEventListener('pointerleave', () => {
-        cross.setAttribute('visibility', 'hidden'); tip.hidden = true;
-        for (const d of dots) d.setAttribute('visibility', 'hidden');
-      });
+      hit.addEventListener('pointerleave', () => { if (dragFrom === null) hideHover(); });
     }
     draw();
     new ResizeObserver(() => { if (plot.clientWidth !== W) draw(); }).observe(plot);
