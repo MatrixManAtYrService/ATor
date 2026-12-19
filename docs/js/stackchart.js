@@ -1,7 +1,7 @@
 /* ATor stacked-area chart: plain SVG, no dependencies.
  *
  * stackedArea(el, {
- *   title,                      // shown above the chart, names what is stacked
+ *   title,                      // shown above the chart, names what is stacked (text or a DOM node)
  *   series: [{ key, label, color, divider }],   // bottom of the stack first; divider: false
  *                               // drops the line between this band and the one above
  *   points: [{ t: Date, v: { key: number }, span? }],   // any spacing; x is real time;
@@ -120,7 +120,8 @@
     root.classList.add('sa');
 
     const head = el('div', 'sa-head', root);
-    el('div', 'sa-title', head, title);
+    const titleEl = el('div', 'sa-title', head);
+    if (title instanceof Node) titleEl.appendChild(title); else titleEl.textContent = title;
     const tableBtn = el('button', 'sa-table-btn', head, 'Table');
     tableBtn.type = 'button';
     tableBtn.setAttribute('aria-expanded', 'false');
@@ -181,7 +182,7 @@
       if (!W) return;
       if (svgEl) svgEl.remove();
       svgEl = svg('svg', { width: W, height: H, role: 'img',
-        'aria-label': title + ': ' + series.map(s => s.label + ' ' + fmt(now[s.key] || 0)).join(', ') });
+        'aria-label': (typeof title === 'string' ? title : root.querySelector('.sa-title').textContent) + ': ' + series.map(s => s.label + ' ' + fmt(now[s.key] || 0)).join(', ') });
       plotWrap.insertBefore(svgEl, tip);
       const iw = W - M.left - M.right, ih = H - M.top - M.bottom;
       const x = t => M.left + ((t - t0) / (t1 - t0)) * iw;

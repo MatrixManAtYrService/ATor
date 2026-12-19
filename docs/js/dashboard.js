@@ -323,7 +323,7 @@ const STATUS_SERIES = [
 
 // Until the charts are drawn, their placeholders say what they're waiting on.
 function trendStatus(msg, failed) {
-  for (const id of ['chart-torrents', 'chart-tb']) {
+  for (const id of ['chart-torrents']) {
     const el = document.getElementById(id);
     if (el.classList.contains('sa')) continue;  // already drawn
     el.innerHTML = '<div class="sa-empty' + (failed ? ' sa-failed' : '') + '">' +
@@ -332,6 +332,7 @@ function trendStatus(msg, failed) {
 }
 
 let trendHashListener = null;
+let chartMetric = 'torrents';  // 'torrents' | 'tb' (metric=tb in the URL)
 let trendZoom = null;  // { to(fromMs, toMs), out() } once the trend charts are up
 async function renderTrendCharts(current) {
   const css = getComputedStyle(document.documentElement);
@@ -404,8 +405,13 @@ async function renderTrendCharts(current) {
     return null;
   }
   stack = readHash() || stack;
+  chartMetric = urlParams().get('metric') === 'tb' ? 'tb' : 'torrents';
   if (trendHashListener) window.removeEventListener('hashchange', trendHashListener);
-  trendHashListener = () => { stack = readHash() || [preset('All', lastMs - firstMs)]; show(); };
+  trendHashListener = () => {
+    chartMetric = urlParams().get('metric') === 'tb' ? 'tb' : 'torrents';
+    stack = readHash() || [preset('All', lastMs - firstMs)];
+    show();
+  };
   window.addEventListener('hashchange', trendHashListener);
 
   async function show() {
@@ -429,27 +435,37 @@ async function renderTrendCharts(current) {
       return trendStatus('Couldn\u2019t load the history: ' + (e.message || e), true);
     }
     if (mine !== ticket) return;  // a later click won
-    const pts = pick => rows.map(r => ({ t: new Date(r.t), span: r.span, v: pick(r) }));
-    const common = {
-      series, domain: [view.from, view.to],
+    shownRows = rows; shownView = view;
+    paint();
+  }
+
+  // One chart; the title's toggle switches it between torrents and terabytes
+  // (the shapes are close, so both at once mostly repeat each other).
+  let shownRows = null, shownView = null;
+  function paint() {
+    const rows = shownRows, view = shownView;
+    if (!rows) return;
+    const tbMode = chartMetric === 'tb';
+    const k = tbMode ? s => s + '_tb' : s => s;
+    const toggle = document.createElement('span');
+    toggle.className = 'metric-toggle';
+    for (const [m, label] of [['torrents', 'Torrents'], ['tb', 'Terabytes']]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.setAttribute('aria-pressed', String(m === chartMetric));
+      b.addEventListener('click', () => { if (chartMetric !== m) { chartMetric = m; setUrlParams({ metric: m === 'tb' ? 'tb' : null }); paint(); } });
+      toggle.appendChild(b);
+    }
+    toggle.appendChild(document.createTextNode(' by status'));
+    const pick = r => ({ dead: r[k('dead')], critical: r[k('critical')], endangered: r[k('endangered')], healthy: r[k('healthy')] });
+    stackedArea(document.getElementById('chart-torrents'), {
+      series, domain: [view.from, view.to], title: toggle,
+      ...(tbMode ? { fmt: tb } : {}),
+      latest: pick(current),
+      points: rows.map(r => ({ t: new Date(r.t), span: r.span, v: pick(r) })),
       onBrush: (from, to) => { stack.push({ label: 'custom', custom: true, from, to }); show(); setTab('transitions'); },
       onReset: zoomOut,
-    };
-    // Both charts share a time axis; hovering or dragging in one shows in the other.
-    let ca, cb;
-    const mirror = other => ({
-      onHover: t => { const o = other(); if (o) t === null ? o.hoverEnd() : o.hoverAt(t); },
-      onBrushMove: (from, to) => { const o = other(); if (o) from === null ? o.brushEnd() : o.brushAt(from, to); },
-    });
-    ca = stackedArea(document.getElementById('chart-torrents'), {
-      ...common, ...mirror(() => cb), title: 'Torrents by status',
-      latest: { dead: current.dead, critical: current.critical, endangered: current.endangered, healthy: current.healthy },
-      points: pts(r => ({ dead: r.dead, critical: r.critical, endangered: r.endangered, healthy: r.healthy })),
-    });
-    cb = stackedArea(document.getElementById('chart-tb'), {
-      ...common, ...mirror(() => ca), title: 'Data by status (TB)', fmt: tb,
-      latest: { dead: current.dead_tb, critical: current.critical_tb, endangered: current.endangered_tb, healthy: current.healthy_tb },
-      points: pts(r => ({ dead: r.dead_tb, critical: r.critical_tb, endangered: r.endangered_tb, healthy: r.healthy_tb })),
     });
   }
   show();
