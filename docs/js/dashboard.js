@@ -713,9 +713,11 @@ function setHelpCollapsed(collapsed) {
 }
 try { if (localStorage.getItem('ator.helpCollapsed') === '1') setHelpCollapsed(true); } catch (e) { /* private mode */ }
 
-/* On the Transitions tab, clicking a row opens States with that torrent's
-   search, current status, source and type filled in, which usually leaves just
-   that torrent; clearing filters widens it from there. The jump gets its own
+/* On the Transitions tab, clicking a row opens States with filters drawn from
+   that torrent: its name up to the first digit (the collection's prefix, e.g.
+   'annas_archive_data__aacid__upload_files_magazines__'), its exact size as
+   min and max GB, and its current status, source and type. That usually
+   leaves just that torrent; clearing filters widens it from there. The jump gets its own
    history entry, so Back returns to the transitions list. */
 document.getElementById('tbody').addEventListener('click', e => {
   if (currentTab !== 'transitions' || e.target.closest('button, a')) return;
@@ -723,11 +725,13 @@ document.getElementById('tbody').addEventListener('click', e => {
   const r = tr && filtered[+tr.dataset.i];
   if (!r) return;
   history.pushState(null, '', location.href);
-  document.getElementById('f-search').value = r.name;
+  document.getElementById('f-search').value = r.name.match(/^\D*/)[0] || r.name;
   document.getElementById('f-danger').value = r.danger;
   document.getElementById('f-source').value = r.source;
   document.getElementById('f-type').value = r.is_metadata ? 'metadata' : 'content';
-  for (const id of ['f-min', 'f-max', 'f-anna-min', 'f-anna-max']) document.getElementById(id).value = '';
+  document.getElementById('f-min').value = r.data_size_gb;
+  document.getElementById('f-max').value = r.data_size_gb;
+  for (const id of ['f-anna-min', 'f-anna-max']) document.getElementById(id).value = '';
   setTab('states');
   document.querySelector('.tabs').scrollIntoView({ block: 'start', behavior: 'smooth' });
 });
