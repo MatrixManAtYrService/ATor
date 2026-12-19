@@ -2,7 +2,8 @@
  *
  * stackedArea(el, {
  *   title,                      // shown above the chart, names what is stacked (text or a DOM node)
- *   series: [{ key, label, color, divider }],   // bottom of the stack first; divider: false
+ *   series: [{ key, label, color, divider, info }],   // bottom of the stack first; divider: false
+ *                               // info: hover text for an (i) icon after the legend label
  *                               // drops the line between this band and the one above
  *   points: [{ t: Date, v: { key: number }, span? }],   // any spacing; x is real time;
  *                               // span (ms): the point summarizes a bucket that long, centred on t
@@ -135,6 +136,12 @@
       const sw = el('span', 'sa-swatch', item); sw.style.background = s.color;
       el('strong', null, item, now ? fmt(now[s.key] || 0) : '—');
       el('span', 'sa-legend-label', item, s.label);
+      if (s.info) {
+        const i = el('span', 'icon icon-info sa-info', item);
+        i.title = s.info;
+        i.setAttribute('aria-label', s.info);
+        i.setAttribute('role', 'img');
+      }
     }
 
     const plotWrap = el('div', 'sa-plot', root);

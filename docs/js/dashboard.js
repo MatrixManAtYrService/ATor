@@ -315,11 +315,13 @@ init();
 // a real boundary; the other thresholds are conventions, so only the top of
 // the two Incomplete bands gets a dividing line.
 const STATUS_SERIES = [
-  { key: 'dead', label: 'Incomplete (long term)', color: 'var(--st-dead)', divider: false },
-  { key: 'lapsed', label: 'Incomplete (transient)', color: 'var(--st-lapsed)' },
-  { key: 'critical', label: 'Critical', color: 'var(--st-critical)', divider: false },
-  { key: 'endangered', label: 'Endangered', color: 'var(--st-endangered)', divider: false },
-  { key: 'healthy', label: 'Healthy', color: 'var(--st-healthy)' },
+  { key: 'dead', label: 'Incomplete (long term)', color: 'var(--st-dead)', divider: false,
+    info: '0 seeders, and never seen with a seeder since history began: nobody is known to have the whole torrent' },
+  { key: 'lapsed', label: 'Incomplete (transient)', color: 'var(--st-lapsed)',
+    info: '0 seeders now, but seen with at least one seeder before' },
+  { key: 'critical', label: 'Critical', color: 'var(--st-critical)', divider: false, info: '1–2 seeders' },
+  { key: 'endangered', label: 'Endangered', color: 'var(--st-endangered)', divider: false, info: '3–5 seeders' },
+  { key: 'healthy', label: 'Healthy', color: 'var(--st-healthy)', info: 'More than 5 seeders' },
 ];
 
 // Until the charts are drawn, their placeholders say what they're waiting on.
