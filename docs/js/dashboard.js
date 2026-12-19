@@ -161,6 +161,13 @@ function render() {
         va = a.live_seeders >= 0 ? a.live_seeders - a.old_seeders : null;
         vb = b.live_seeders >= 0 ? b.live_seeders - b.old_seeders : null;
         break;
+      case 'live_seeders': case 'live_leechers':
+        if (tr) {
+          const k = sortCol === 'live_seeders' ? 's1' : 'l1';
+          va = transitions.map.get(a.btih)[k]; vb = transitions.map.get(b.btih)[k];
+          break;
+        }
+        va = a[sortCol]; vb = b[sortCol]; break;
       default: va = a[sortCol]; vb = b[sortCol];
     }
     if (va === null || va === undefined || !Number.isFinite(va)) {
@@ -178,6 +185,8 @@ function render() {
     : trTab ? (transitions.view ? 'Comparing statuses at the start and end of the range…' : '')
     : 'Showing ' + filtered.length.toLocaleString() + ' of ' + allRows.length.toLocaleString() + ' torrents';
   document.getElementById('th-old-status').hidden = !tr;
+  for (const col of ['change', 'swarm_state', 'old_seeders', 'anna_score'])
+    document.querySelector('th[data-col="' + col + '"]').hidden = tr;
   document.getElementById('th-status-label').textContent = tr ? 'New status' : 'Status';
   filtersToUrl();
 
@@ -189,6 +198,15 @@ function render() {
   shown = 0;
   document.getElementById('tbody').innerHTML = '';
   renderPage();
+}
+
+// A count at the start and end of a range: '6', or '2 → 6' when it changed.
+// colored: green up / red down (seeders); leechers aren't better or worse, so plain.
+function fromTo(a, b, colored) {
+  const v = n => (n === null || n === undefined || n < 0) ? '\u2014' : String(n);
+  if (v(a) === v(b)) return v(b);
+  const cls = (colored && a >= 0 && b >= 0) ? (b > a ? 'delta-pos' : 'delta-neg') : 'transition-arrow';
+  return '<span class="from-to">' + v(a) + ' <span class="' + cls + '">\u2192 ' + v(b) + '</span></span>';
 }
 
 function renderPage() {
@@ -209,13 +227,16 @@ function renderPage() {
     h += '<tr class="danger-' + (t ? t.new : r.danger) + (t ? ' jump-row' : '') + '" data-i="' + i + '"' +
       (t ? ' title="Show this torrent on the States tab"' : '') + '>' +
       (t ? '<td>' + badge(t.old) + '</td><td>' + badge(t.new) + '</td>' : '<td>' + badge(r.danger) + '</td>') +
-      '<td>' + (r.live_seeders >= 0 ? r.live_seeders : '\u2014') + '</td>' +
-      '<td>' + chgHtml + '</td>' +
-      '<td>' + (r.live_leechers >= 0 ? r.live_leechers : '\u2014') + '</td>' +
-      '<td><span class="badge ' + swarmBadge + '">' + swarmLabel + '</span></td>' +
-      '<td>' + r.old_seeders + ' ' + blHtml + '</td>' +
-      '<td>' + r.data_size_gb + '</td>' +
-      '<td>' + (r.anna_score >= 0 ? r.anna_score.toFixed(1) : '\u2014') + '</td>' +
+      (t
+        ? '<td>' + fromTo(t.s0, t.s1, true) + '</td><td>' + fromTo(t.l0, t.l1, false) + '</td>' +
+          '<td>' + r.data_size_gb + '</td>'
+        : '<td>' + (r.live_seeders >= 0 ? r.live_seeders : '\u2014') + '</td>' +
+          '<td>' + chgHtml + '</td>' +
+          '<td>' + (r.live_leechers >= 0 ? r.live_leechers : '\u2014') + '</td>' +
+          '<td><span class="badge ' + swarmBadge + '">' + swarmLabel + '</span></td>' +
+          '<td>' + r.old_seeders + ' ' + blHtml + '</td>' +
+          '<td>' + r.data_size_gb + '</td>' +
+          '<td>' + (r.anna_score >= 0 ? r.anna_score.toFixed(1) : '\u2014') + '</td>') +
       '<td>' + esc(String(r.source ?? '')) + '</td>' +
       '<td class="name-col" title="' + esc(r.name) + '">' + esc(r.name) + '</td>' +
       '<td><button class="mag" onclick="cpMag(this,' + i + ')">copy</button></td>' +
@@ -451,22 +472,22 @@ async function parquetTrendSource(lastMs) {
   const latestHourly = `(select ${hourlyT} t, 0::DOUBLE span, ${STATUS_COLS} from ${T.hourly} order by ts desc limit 1)`;
   return {
     first: ext.first_day,
-    // Every torrent's seeders in the stored bucket containing ms (else the nearest),
-    // from the finest tier holding it: { label, seeders: Map(btih -> seeders or null) }.
+    // Every torrent's seeders and leechers in the stored bucket containing ms (else
+    // the nearest), from the finest tier holding it: { label, counts: Map(btih -> { s, l }) }.
     async statusAt(ms) {
       const t = pq('torrents.parquet');
       let b, sql, label;
       if (ms >= ext.first_hour - HOURMS) {
         [b] = await db.query(`select epoch_ms(ts)::DOUBLE t from ${T.hourly}
                               order by (epoch_ms(ts) <= ${ms} and ${ms} < epoch_ms(ts) + ${HOURMS}) desc, abs(epoch_ms(ts) - ${ms}) limit 1`);
-        sql = `select t.btih, x.seeders::DOUBLE s from ${pq('hourly.parquet')} x join ${t} t using (tid)
+        sql = `select t.btih, x.seeders::DOUBLE s, x.leechers::DOUBLE l from ${pq('hourly.parquet')} x join ${t} t using (tid)
                where epoch_ms(x.ts) = ${b.t}`;
         label = new Date(b.t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
       } else if (ms >= ext.first_six) {
         [b] = await db.query(`select epoch_ms(ts)::DOUBLE t, strftime(ts, '%Y-%m') m from ${T.six}
                               order by (epoch_ms(ts) <= ${ms} and ${ms} < epoch_ms(ts) + ${6 * HOURMS}) desc,
                                        abs(epoch_ms(ts + interval 3 hour) - ${ms}) limit 1`);
-        sql = `select t.btih, round(x.seeders_avg)::DOUBLE s from ${pq(`sixhourly/${b.m}.parquet`)} x
+        sql = `select t.btih, round(x.seeders_avg)::DOUBLE s, round(x.leechers_avg)::DOUBLE l from ${pq(`sixhourly/${b.m}.parquet`)} x
                join ${t} t using (tid) where epoch_ms(x.ts) = ${b.t}`;
         label = new Date(b.t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric' }) + '–' +
           new Date(b.t + 6 * HOURMS).toLocaleTimeString(undefined, { hour: 'numeric' }) + ' (average)';
@@ -474,12 +495,12 @@ async function parquetTrendSource(lastMs) {
         [b] = await db.query(`select epoch_ms(day::TIMESTAMP)::DOUBLE t, year(day)::INTEGER y from ${T.daily}
                               order by (epoch_ms(day::TIMESTAMP) <= ${ms} and ${ms} < epoch_ms(day::TIMESTAMP) + ${24 * HOURMS}) desc,
                                        abs(epoch_ms(day::TIMESTAMP + interval 12 hour) - ${ms}) limit 1`);
-        sql = `select t.btih, round(x.seeders_avg)::DOUBLE s from ${pq(`daily/${b.y}.parquet`)} x
+        sql = `select t.btih, round(x.seeders_avg)::DOUBLE s, round(x.leechers_avg)::DOUBLE l from ${pq(`daily/${b.y}.parquet`)} x
                join ${t} t using (tid) where epoch_ms(x.day::TIMESTAMP) = ${b.t}`;
         label = new Date(b.t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) + ' (average)';
       }
       const rows = await db.query(sql);
-      return { label, seeders: new Map(rows.map(r => [r.btih, r.s])) };
+      return { label, counts: new Map(rows.map(r => [r.btih, { s: r.s, l: r.l }])) };
     },
     rows(from, to) {
       const len = to - from;
@@ -568,10 +589,12 @@ async function onTransitionsToggle() {
   const endsNow = v.to >= transitions.lastMs - 30 * 6e4;
   const [a, b] = await Promise.all([transitions.source.statusAt(v.from), endsNow ? null : transitions.source.statusAt(v.to - 1)]);
   if (mine !== transitions.ticket) return;  // the range changed meanwhile
-  transitions.map = new Map(allRows.map(r => [r.btih, {
-    old: statusOf(a.seeders.get(r.btih)),
-    new: b ? statusOf(b.seeders.get(r.btih)) : r.danger,
-  }]));
+  const none = { s: null, l: null };
+  transitions.map = new Map(allRows.map(r => {
+    const from = a.counts.get(r.btih) || none;
+    const to = b ? (b.counts.get(r.btih) || none) : { s: r.live_seeders, l: r.live_leechers };
+    return [r.btih, { old: statusOf(from.s), new: b ? statusOf(to.s) : r.danger, s0: from.s, s1: to.s, l0: from.l, l1: to.l }];
+  }));
   Object.assign(transitions, { key, ready: true, fromLabel: a.label, toLabel: b ? b.label : 'now' });
   render();
 }

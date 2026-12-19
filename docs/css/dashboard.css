@@ -132,3 +132,4 @@ tr.danger-healthy { border-left: 3px solid var(--green); }
 .chip .badge { border: 1px solid currentColor; padding: 2px 8px; transition: opacity 0.1s; }
 .chip input:not(:checked) + .badge { opacity: 0.3; border-style: dashed; }
 .chip input:focus-visible + .badge { outline: 2px solid var(--blue); outline-offset: 1px; }
+.from-to { white-space: nowrap; }
