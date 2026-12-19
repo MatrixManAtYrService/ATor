@@ -926,6 +926,8 @@ applySeedCollapsed();
 const REPORT_ORDER = ['dead', 'lapsed', 'critical', 'endangered', 'healthy', 'unknown'];
 const RANK = { dead: 0, lapsed: 1, critical: 2, endangered: 3, healthy: 4 };  // unknown has no direction
 const INCOMPLETE = new Set(['dead', 'lapsed']);
+// In the report's narrow headers, a label's parenthetical goes on a second line.
+const reportLabel = k => esc(statusLabel(k)).replace(/ \(/, '<br>(');
 let reportTicket = 0;
 
 async function renderReport() {
@@ -997,9 +999,9 @@ async function renderReport() {
       '<span><strong>' + tot(leftInc, 'n').toLocaleString() + '</strong> no longer incomplete (' + tbFmt(tot(leftInc, 'tb')) + ' TB)</span>' +
     '</div>' +
     '<table class="hr-matrix"><thead><tr><th class="hr-corner">from ↓ &nbsp; to →</th>' +
-    order.map(t => '<th><span class="badge badge-' + t + '">' + statusLabel(t) + '</span></th>').join('') + '</tr></thead><tbody>';
+    order.map(t => '<th><span class="badge badge-' + t + '">' + reportLabel(t) + '</span></th>').join('') + '</tr></thead><tbody>';
   for (const f of order) {
-    h += '<tr><th><span class="badge badge-' + f + '">' + statusLabel(f) + '</span></th>';
+    h += '<tr><th><span class="badge badge-' + f + '">' + reportLabel(f) + '</span></th>';
     for (const t of order) {
       const c = m[f][t];
       if (f === t) { h += '<td class="hr-same" title="Stayed ' + statusLabel(f) + '">' + c.n.toLocaleString() + '</td>'; continue; }
