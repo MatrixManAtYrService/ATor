@@ -30,7 +30,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "helper"))
-from store import HOURLY_DAYS, SIXHOURLY_DAYS, Store  # noqa: E402
+from store import HOURLY_DAYS, LONG_TERM_DAYS, SIXHOURLY_DAYS, Store  # noqa: E402
 
 SOURCES = ["libgen_rs_non_fic", "libgen_rs_fic", "libgen_li_fic", "zlib", "ia", "duxiu",
            "upload", "aa_magazines", "scihub", "nexusstc", "worldcat", "hathitrust"]
@@ -74,7 +74,7 @@ def build(store, days, total):
         from params""", [SOURCES, SOURCES])
     span = (now - start).total_seconds()
     # Daily rows before the hourly window: the level at noon, with a little spread.
-    c.execute(f"""insert into daily
+    c.execute(f"""insert into daily (day, tid, seeders_min, seeders_avg, seeders_max, leechers_avg, completed_max)
         select day, tid, greatest(0, lvl - (case when {u('tid', 'day', "'mn'")} < 0.4 then 1 else 0 end)),
                lvl, lvl + (case when lvl >= 3 then 1 else 0 end),
                ({u('tid', 'day', "'l'")} * 12)::INT, (gain * 30 * p)::INT + 1
@@ -85,7 +85,7 @@ def build(store, days, total):
               [start, start.date(), cut.date()])
     # 6-hourly rows between the 90-day and 7-day cutoffs, each at its bucket's middle.
     six_from = max(six_cut, start.replace(hour=start.hour // 6 * 6, minute=0, second=0, microsecond=0))
-    c.execute(f"""insert into sixhourly
+    c.execute(f"""insert into sixhourly (ts, tid, seeders_min, seeders_avg, seeders_max, leechers_avg, completed_max)
         select b, tid, greatest(0, lvl - (case when {u('tid', 'epoch(b)', "'mn'")} < 0.4 then 1 else 0 end)),
                lvl, lvl + (case when lvl >= 3 then 1 else 0 end),
                ({u('tid', 'epoch(b)', "'l'")} * 12)::INT, (gain * 30 * p)::INT + 1
@@ -96,28 +96,55 @@ def build(store, days, total):
               [start, six_from, cut])
 
     # Hourly rows inside the window.
-    c.execute(f"""insert into hourly
+    c.execute(f"""insert into hourly (ts, tid, seeders, leechers, completed)
         select t, tid, lvl, ({u('tid', 'epoch(t)', "'l'")} * 12)::INT, (gain * 30 * p)::INT + 1
         from (select t, tid, s0, gain, p, {LEVEL.format(cycle='true')} as lvl from (
             select h.t, prm.*, least(1, greatest(0, epoch(h.t) - epoch(?::TIMESTAMP)) / {span}) as p
             from (select unnest(range(?::TIMESTAMP, ?::TIMESTAMP, interval 1 hour)) as t) h, params prm))""",
               [start, max(cut, start.replace(minute=0, second=0, microsecond=0)), now])
 
-    # Aggregates, by the same thresholds generate_json uses.
-    def status_select(time_col, seeders, table, extra=""):  # extra: trailing columns
-        return f"""select {time_col},
-              count(*), count({seeders}),
-              count(*) filter ({seeders} = 0), count(*) filter ({seeders} between 1 and 2),
-              count(*) filter ({seeders} between 3 and 5), count(*) filter ({seeders} > 5),
-              round(sum(size_gb) filter ({seeders} = 0) / 1024, 1),
-              round(sum(size_gb) filter ({seeders} between 1 and 2) / 1024, 1),
-              round(sum(size_gb) filter ({seeders} between 3 and 5) / 1024, 1),
-              round(sum(size_gb) filter ({seeders} > 5) / 1024, 1),
-              round(sum(size_gb) / 1024, 1){extra}
+    # Each zero-seeder run's first sample, as the seedbox would have recorded it:
+    # along one timeline per table, of daily rows (before the 6-hourly ones, for
+    # the finer tables), 6-hourly rows (not for daily) and hourly rows.
+    before_six = f"day < '{six_from:%Y-%m-%d %H:%M:%S}'::TIMESTAMP"
+    rows = {
+        "daily": "select day::TIMESTAMP k, day::TIMESTAMP + interval 12 hour t, tid, round(seeders_avg) = 0 z from daily",
+        "sixhourly": "select ts k, ts + interval 3 hour t, tid, round(seeders_avg) = 0 z from sixhourly",
+        "hourly": "select ts k, ts t, tid, seeders = 0 z from hourly",
+    }
+    timelines = {
+        "daily": ["daily", "hourly"],
+        "sixhourly": [("daily", before_six), "sixhourly", "hourly"],
+        "hourly": [("daily", before_six), "sixhourly", "hourly"],
+    }
+    for table, parts in timelines.items():
+        tl = []
+        for part in parts:
+            name, where = part if isinstance(part, tuple) else (part, None)
+            sql = rows[name] + (f" where {where}" if where else "")
+            tl.append(sql if name == table else f"select null::TIMESTAMP k, t, tid, z from ({sql})")
+        key = "day" if table == "daily" else "ts"
+        c.execute(f"""update {table} x set zero_since = r.since from (
+            select k, tid, z, min(t) over (partition by tid, run) since from (
+              select *, sum(case when z then 0 else 1 end) over (partition by tid order by t) run
+              from ({' union all '.join(tl)}))) r
+          where r.z and r.k = x.{key}::TIMESTAMP and r.tid = x.tid""")
+
+    # Aggregates, by the same thresholds generate_json uses, with 0 seeders split
+    # as the store splits it (at: the bucket's last hour).
+    def status_select(time_col, seeders, table, at, extra=""):  # extra: trailing columns, named
+        long = f"({seeders} = 0 and zero_since <= {at} - interval {LONG_TERM_DAYS} day)"
+        lapsed = f"({seeders} = 0 and not {long})"
+        conds = [("dead", long), ("lapsed", lapsed), ("critical", f"{seeders} between 1 and 2"),
+                 ("endangered", f"{seeders} between 3 and 5"), ("healthy", f"{seeders} > 5")]
+        return f"""select {time_col} as "{time_col}", count(*) total, count({seeders}) scraped,
+              {', '.join(f'count(*) filter ({w}) {k}' for k, w in conds)},
+              {', '.join(f'round(coalesce(sum(size_gb) filter ({w}), 0) / 1024, 1) {k}_tb' for k, w in conds)},
+              round(sum(size_gb) / 1024, 1) total_tb{extra}
             from {table} join torrents using (tid) group by 1"""
-    c.execute("insert into status_hourly " + status_select("ts", "seeders", "hourly", ", least(any_value(ts) + interval 57 minute, '" + now.strftime('%Y-%m-%d %H:%M:%S') + "'::TIMESTAMP)"))
-    c.execute("insert into status_sixhourly " + status_select("ts", "round(seeders_avg)", "sixhourly", ", 6"))
-    c.execute("insert into status_daily " + status_select("day", "round(seeders_avg)", "daily", ", 24"))
+    c.execute("insert into status_hourly by name " + status_select("ts", "seeders", "hourly", "ts", ", least(any_value(ts) + interval 57 minute, '" + now.strftime('%Y-%m-%d %H:%M:%S') + "'::TIMESTAMP) scraped_at"))
+    c.execute("insert into status_sixhourly by name " + status_select("ts", "round(seeders_avg)", "sixhourly", "ts + interval 5 hour", ", 6 samples"))
+    c.execute("insert into status_daily by name " + status_select("day", "round(seeders_avg)", "daily", "day + interval 23 hour", ", 24 samples"))
     store.compact(now)
 
 
@@ -128,13 +155,14 @@ def snapshot(store):
     rows = c.execute("""
         select t.btih, t.name, t.grp, t.source, t.size_gb, t.is_metadata,
                coalesce(p.seeders, h.seeders), coalesce(p.leechers, h.leechers),
-               h.seeders, h.leechers, h.completed, coalesce(p.seeders, h.seeders)
+               h.seeders, h.leechers, h.completed, coalesce(p.seeders, h.seeders),
+               h.seeders = 0 and h.zero_since <= h.ts - to_days(?::INTEGER)
         from hourly h join torrents t using (tid)
         left join hourly p on p.tid = h.tid and p.ts = h.ts - interval 1 hour
-        where h.ts = ?""", [last]).fetchall()
+        where h.ts = ?""", [LONG_TERM_DAYS, last]).fetchall()
     out = []
-    for (btih, name, grp, source, size, meta, os_, ol, s, l, comp, prev) in rows:
-        danger = "dead" if s == 0 else "critical" if s <= 2 else "endangered" if s <= 5 else "healthy"
+    for (btih, name, grp, source, size, meta, os_, ol, s, l, comp, prev, long_term) in rows:
+        danger = ("dead" if long_term else "lapsed") if s == 0 else "critical" if s <= 2 else "endangered" if s <= 5 else "healthy"
         out.append({"btih": btih, "name": name, "group": grp, "source": source, "data_size_gb": size,
                     "is_metadata": meta, "old_seeders": os_, "old_leechers": ol, "live_seeders": s,
                     "live_leechers": l, "live_completed": comp, "danger": danger, "anna_score": -1,
@@ -148,6 +176,7 @@ def snapshot(store):
     stats = dict(zip(cols, c.execute("select * from status_hourly where ts = ?", [last]).fetchall()[0]))
     stats.pop("ts")
     stats.pop("scraped_at", None)
+    stats["long_term_days"] = LONG_TERM_DAYS
     stats["scrape_time"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     return {"rows": out, "stats": stats}
 
@@ -247,7 +276,7 @@ def main():
     s = snap["stats"]
     sizes = ", ".join(f"{rel} {(out / rel).stat().st_size / 1e6:.1f} MB" for rel in written)
     print(f"fake data for {a.days:g} days built in {time.time() - t0:.0f}s: {sizes}")
-    print(f"now: {s['dead']} dead / {s['critical']} critical / {s['endangered']} endangered / {s['healthy']} healthy")
+    print(f"now: {s['dead']} incomplete long term / {s['lapsed']} transient / {s['critical']} critical / {s['endangered']} endangered / {s['healthy']} healthy")
     print(f"serving {docs} at http://127.0.0.1:{a.port}/  (Ctrl-C to stop)", flush=True)
     ThreadingHTTPServer(("127.0.0.1", a.port), partial(Handler, directory=str(docs))).serve_forever()
 

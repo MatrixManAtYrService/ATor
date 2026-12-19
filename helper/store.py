@@ -8,13 +8,20 @@ daily for everything.
 
 Tables (all times UTC):
   torrents        tid, btih, name, source, grp, size_gb, is_metadata
-  hourly            ts, tid, seeders, leechers, completed       (last 7 full days + today)
-  sixhourly         ts, tid, seeders_min/avg/max, leechers_avg, completed_max   (90 days)
+  hourly            ts, tid, seeders, leechers, completed, zero_since   (last 7 full days + today)
+  sixhourly         ts, tid, seeders_min/avg/max, leechers_avg, completed_max, zero_since   (90 days)
   daily             day, tid, (same as sixhourly)
   status_hourly     ts, total, scraped, dead..healthy, dead_tb..healthy_tb, total_tb,
                     scraped_at (when the hour's kept scrape, its latest, was taken)
   status_sixhourly  ts, (same, each the bucket's average of its hourly rows), samples
   status_daily      day, (same), samples
+
+Incomplete torrents (0 seeders) are split in two. zero_since is the hour a
+torrent's current run at 0 seeders was first seen (null while it has seeders;
+a failed scrape doesn't end a run); in a 6-hour or daily row it is the bucket's
+last hour's. A torrent seen at 0 for LONG_TERM_DAYS or more is 'dead'
+(incomplete, long term); one at 0 for less, including one whose run began
+before history did, is 'lapsed' (incomplete, transient).
 
 History begins with the first scrape ingested: every row, per torrent or per
 status, comes from the same snapshots, and compact() keeps each status tier
@@ -43,7 +50,8 @@ from pathlib import Path
 
 import duckdb
 
-STATUS = ["dead", "critical", "endangered", "healthy"]
+STATUS = ["dead", "lapsed", "critical", "endangered", "healthy"]  # dead: incomplete, long term; lapsed: transient
+LONG_TERM_DAYS = 7
 COUNT_COLS = ["total", "scraped"] + STATUS
 TB_COLS = [f"{s}_tb" for s in STATUS] + ["total_tb"]
 HOURLY_DAYS = 7
@@ -56,18 +64,16 @@ create table if not exists torrents (
   grp VARCHAR, size_gb DOUBLE, is_metadata BOOLEAN);
 create table if not exists hourly (
   ts TIMESTAMP, tid INTEGER, seeders INTEGER, leechers INTEGER, completed INTEGER,
-  primary key (ts, tid));
+  zero_since TIMESTAMP, primary key (ts, tid));
 create table if not exists sixhourly (
   ts TIMESTAMP, tid INTEGER, seeders_min INTEGER, seeders_avg DOUBLE, seeders_max INTEGER,
-  leechers_avg DOUBLE, completed_max INTEGER, primary key (ts, tid));
+  leechers_avg DOUBLE, completed_max INTEGER, zero_since TIMESTAMP, primary key (ts, tid));
 create table if not exists daily (
   day DATE, tid INTEGER, seeders_min INTEGER, seeders_avg DOUBLE, seeders_max INTEGER,
-  leechers_avg DOUBLE, completed_max INTEGER, primary key (day, tid));
+  leechers_avg DOUBLE, completed_max INTEGER, zero_since TIMESTAMP, primary key (day, tid));
 create table if not exists status_hourly (
   ts TIMESTAMP primary key, {', '.join(c + ' INTEGER' for c in COUNT_COLS)},
   {', '.join(c + ' DOUBLE' for c in TB_COLS)}, scraped_at TIMESTAMP);
--- stores made before scraped_at existed
-alter table status_hourly add column if not exists scraped_at TIMESTAMP;
 create table if not exists status_sixhourly (
   ts TIMESTAMP primary key, {', '.join(c + ' INTEGER' for c in COUNT_COLS)},
   {', '.join(c + ' DOUBLE' for c in TB_COLS)}, samples INTEGER);
@@ -87,6 +93,33 @@ class Store:
         config = {k: v for k, v in (("memory_limit", memory_limit), ("threads", threads)) if v}
         self.con = duckdb.connect(str(path), config=config)
         self.con.execute(SCHEMA)
+        self._migrate()
+
+    def _columns(self, table):
+        return {r[0] for r in self.con.execute(
+            "select column_name from information_schema.columns where table_name = ?", [table]).fetchall()}
+
+    def _migrate(self):
+        """Bring a store made by an earlier version up to this schema."""
+        c = self.con
+        c.execute("alter table status_hourly add column if not exists scraped_at TIMESTAMP")
+        for t in ("hourly", "sixhourly", "daily"):
+            if "zero_since" not in self._columns(t):
+                c.execute(f"alter table {t} add column zero_since TIMESTAMP")
+                if t == "hourly":  # each zero-seeder run's first hour, from the hours we have
+                    c.execute("""update hourly h set zero_since = r.since from (
+                        select ts, tid, min(ts) over (partition by tid, run) since from (
+                          select ts, tid, seeders, sum(case when seeders > 0 then 1 else 0 end)
+                                 over (partition by tid order by ts) run from hourly)
+                        where seeders = 0) r
+                      where h.ts = r.ts and h.tid = r.tid""")
+        for t in ("status_hourly", "status_sixhourly", "status_daily"):
+            if "lapsed" not in self._columns(t):
+                # Before the split every incomplete torrent was 'dead'; none can
+                # have been seen at 0 for long, so they were all transient.
+                c.execute(f"alter table {t} add column lapsed INTEGER")
+                c.execute(f"alter table {t} add column lapsed_tb DOUBLE")
+                c.execute(f"update {t} set lapsed = dead, lapsed_tb = dead_tb, dead = 0, dead_tb = 0")
 
     # -- writing -------------------------------------------------------------
 
@@ -100,7 +133,13 @@ class Store:
             [t] + [stats.get(c) for c in cols] + [t])
 
     def ingest_snapshot(self, snapshot_path):
-        """A generate_json swarm_triage.json: per-torrent counts plus its stats."""
+        """A generate_json swarm_triage.json: per-torrent counts plus its stats.
+
+        generate_json calls every torrent at 0 seeders 'dead'; this splits them
+        into dead (long term) and lapsed (transient). Returns the snapshot's
+        stats with the split applied and the set of btihs that are dead (long
+        term); the caller relabels the other 'dead' rows 'lapsed'.
+        """
         snap = json.loads(Path(snapshot_path).read_text())
         ts = parse_ts(snap["stats"]["scrape_time"])
         c = self.con
@@ -125,11 +164,28 @@ class Store:
         c.execute("""insert into torrents
             select nextval('tid_seq'), btih, name, source, "group", data_size_gb, is_metadata
             from snap where btih not in (select btih from torrents)""")
-        c.execute("""insert or replace into hourly
-            select date_trunc('hour', ?::TIMESTAMP), t.tid,
-                   nullif(s.live_seeders, -1), nullif(s.live_leechers, -1), nullif(s.live_completed, -1)
-            from snap s join torrents t using (btih)""", [ts])
-        self.add_status(snap["stats"])
+        hour = ts.replace(minute=0, second=0, microsecond=0)
+        # zero_since carries on from the torrent's previous stored hour.
+        c.execute("""insert or replace into hourly (ts, tid, seeders, leechers, completed, zero_since)
+            select ?::TIMESTAMP, t.tid, nullif(s.live_seeders, -1), nullif(s.live_leechers, -1), nullif(s.live_completed, -1),
+                   case when s.live_seeders = 0 then coalesce(p.zero_since, ?::TIMESTAMP)
+                        when s.live_seeders = -1 or s.live_seeders is null then p.zero_since end
+            from snap s join torrents t using (btih)
+            left join (select tid, arg_max_null(zero_since, ts) zero_since from hourly where ts < ? group by tid) p
+              on p.tid = t.tid""", [hour, hour, hour])
+        long_term = {r[0] for r in c.execute(f"""select t.btih from hourly h join torrents t using (tid)
+            where h.ts = ? and h.seeders = 0 and h.zero_since <= ? - interval {LONG_TERM_DAYS} day""",
+            [hour, hour]).fetchall()}
+        stats = dict(snap["stats"])
+        sizes = {r["btih"]: r.get("data_size_gb") or 0 for r in snap["rows"] if r.get("danger") == "dead"}
+        n_zero, tb_zero = stats.get("dead", len(sizes)), stats.get("dead_tb", sum(sizes.values()) / 1024)
+        stats["dead"] = len(long_term)
+        stats["dead_tb"] = round(sum(sizes.get(b, 0) for b in long_term) / 1024, 1)
+        stats["lapsed"] = n_zero - stats["dead"]
+        stats["lapsed_tb"] = round(tb_zero - stats["dead_tb"], 1)
+        stats["long_term_days"] = LONG_TERM_DAYS
+        self.add_status(stats)
+        return stats, long_term
 
     def compact(self, now=None):
         """Recompute daily rows from whatever hourly rows exist, then prune hourly."""
@@ -142,13 +198,15 @@ class Store:
         # history) are dropped, so every tier starts where per-torrent data does.
         c.execute("delete from status_hourly where ts < (select min(ts) from hourly)")
         six = "time_bucket(interval 6 hour, ts)"
-        per_torrent = "min(seeders), avg(seeders), max(seeders), avg(leechers), max(completed)"
-        c.execute(f"insert or replace into sixhourly select {six}, tid, {per_torrent} from hourly group by all")
-        c.execute(f"insert or replace into daily select ts::DATE, tid, {per_torrent} from hourly group by all")
-        avgs = ", ".join([f"round(avg({col}))::INTEGER" for col in COUNT_COLS] +
-                         [f"round(avg({col}), 1)" for col in TB_COLS])
-        c.execute(f"insert or replace into status_sixhourly select {six}, {avgs}, count(*) from status_hourly group by all")
-        c.execute(f"insert or replace into status_daily select ts::DATE, {avgs}, count(*) from status_hourly group by all")
+        # By name: columns added by _migrate() sit at the end of older stores' tables.
+        per_torrent = ("min(seeders) seeders_min, avg(seeders) seeders_avg, max(seeders) seeders_max, "
+                       "avg(leechers) leechers_avg, max(completed) completed_max, arg_max_null(zero_since, ts) zero_since")
+        c.execute(f"insert or replace into sixhourly by name select {six} ts, tid, {per_torrent} from hourly group by all")
+        c.execute(f'insert or replace into daily by name select ts::DATE as "day", tid, {per_torrent} from hourly group by all')
+        avgs = ", ".join([f"round(avg({col}))::INTEGER {col}" for col in COUNT_COLS] +
+                         [f"round(avg({col}), 1) {col}" for col in TB_COLS])
+        c.execute(f"insert or replace into status_sixhourly by name select {six} ts, {avgs}, count(*) samples from status_hourly group by all")
+        c.execute(f'insert or replace into status_daily by name select ts::DATE as "day", {avgs}, count(*) samples from status_hourly group by all')
         c.execute("delete from hourly where ts < ?", [cutoff])
         c.execute("delete from status_hourly where ts < ?", [cutoff])
         c.execute("delete from sixhourly where ts < ?", [six_cutoff])

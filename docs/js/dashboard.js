@@ -146,16 +146,16 @@ function render() {
     return true;
   });
 
-  const dOrder = { dead: 0, critical: 1, endangered: 2, healthy: 3, unknown: 4 };
+  const dOrder = { dead: 0, lapsed: 1, critical: 2, endangered: 3, healthy: 4, unknown: 5 };
   filtered.sort((a, b) => {
     let va, vb;
     switch (sortCol) {
       case 'danger':
-        if (tr) { va = dOrder[transitions.map.get(a.btih).new] ?? 4; vb = dOrder[transitions.map.get(b.btih).new] ?? 4; break; }
-        va = dOrder[a.danger] ?? 4; vb = dOrder[b.danger] ?? 4; break;
+        if (tr) { va = dOrder[transitions.map.get(a.btih).new] ?? 5; vb = dOrder[transitions.map.get(b.btih).new] ?? 5; break; }
+        va = dOrder[a.danger] ?? 5; vb = dOrder[b.danger] ?? 5; break;
       case 'old_danger':
         if (!tr) { va = vb = 0; break; }
-        va = dOrder[transitions.map.get(a.btih).old] ?? 4; vb = dOrder[transitions.map.get(b.btih).old] ?? 4; break;
+        va = dOrder[transitions.map.get(a.btih).old] ?? 5; vb = dOrder[transitions.map.get(b.btih).old] ?? 5; break;
       case 'change':
         va = a.live_seeders >= 0 ? a.live_seeders - (a.prev_seeders !== undefined ? a.prev_seeders : a.live_seeders) : -1e9;
         vb = b.live_seeders >= 0 ? b.live_seeders - (b.prev_seeders !== undefined ? b.prev_seeders : b.live_seeders) : -1e9;
@@ -312,10 +312,11 @@ init();
 /* Trend charts in the header (replace the old count/TB badges). Bottom of the
    stack is the worst state, so "incomplete" reads straight off the axis. */
 // Only incomplete vs. seeded (no one has the whole torrent vs. someone does) is
-// a real boundary; the other thresholds are conventions, so only Incomplete
-// gets a dividing line above it.
+// a real boundary; the other thresholds are conventions, so only the top of
+// the two Incomplete bands gets a dividing line.
 const STATUS_SERIES = [
-  { key: 'dead', label: 'Incomplete', color: 'var(--st-dead)' },
+  { key: 'dead', label: 'Incomplete (long term)', color: 'var(--st-dead)', divider: false },
+  { key: 'lapsed', label: 'Incomplete (transient)', color: 'var(--st-lapsed)' },
   { key: 'critical', label: 'Critical', color: 'var(--st-critical)', divider: false },
   { key: 'endangered', label: 'Endangered', color: 'var(--st-endangered)', divider: false },
   { key: 'healthy', label: 'Healthy', color: 'var(--st-healthy)' },
@@ -458,7 +459,7 @@ async function renderTrendCharts(current) {
       toggle.appendChild(b);
     }
     toggle.appendChild(document.createTextNode(' by status'));
-    const pick = r => ({ dead: r[k('dead')], critical: r[k('critical')], endangered: r[k('endangered')], healthy: r[k('healthy')] });
+    const pick = r => Object.fromEntries(STATUS_SERIES.map(s => [s.key, r[k(s.key)]]));
     stackedArea(document.getElementById('chart-torrents'), {
       series, domain: [view.from, view.to], title: toggle,
       ...(tbMode ? { fmt: tb } : {}),
@@ -471,8 +472,8 @@ async function renderTrendCharts(current) {
   show();
 }
 
-const STATUS_COLS = 'dead::DOUBLE dead, critical::DOUBLE critical, endangered::DOUBLE endangered, healthy::DOUBLE healthy, ' +
-  'dead_tb, critical_tb, endangered_tb, healthy_tb';
+const STATUS_COLS = 'dead::DOUBLE dead, lapsed::DOUBLE lapsed, critical::DOUBLE critical, endangered::DOUBLE endangered, ' +
+  'healthy::DOUBLE healthy, dead_tb, lapsed_tb, critical_tb, endangered_tb, healthy_tb';
 const HOURMS = 36e5;
 
 // Each view is a query against the finest tier that covers it: hourly for the
@@ -513,52 +514,57 @@ async function parquetTrendSource(lastMs) {
   // current snapshot: plot it at the scrape time so the bands reach "now".
   const hourlyT = `case when ts = (select max(ts) from ${T.hourly}) then ${lastMs}::DOUBLE else epoch_ms(ts)::DOUBLE end`;
   const latestHourly = `(select ${hourlyT} t, 0::DOUBLE span, ${STATUS_COLS} from ${T.hourly} order by ts desc limit 1)`;
+  const Z = 'epoch_ms(x.zero_since)::DOUBLE';
   return {
     first,
     // Every torrent's seeders and leechers in the stored bucket containing ms (else
-    // the nearest), from the finest tier holding it: { label, counts: Map(btih -> { s, l }) }.
+    // the nearest), from the finest tier holding it: { label, at, counts: Map(btih -> { s, l, z }) },
+    // z being when its run at 0 seeders began (see statusOf), as of `at`, the bucket's last hour.
     async statusAt(ms) {
       const t = pq('torrents.parquet');
       ms = Math.max(ms, first);  // nothing exists before the beginning of time
-      let b, sql, label;
+      let b, sql, label, at;
       if (ms >= ext.first_hour - HOURMS) {
         // Labelled with when the hour's kept scrape was taken (older rows: the hour's start).
         [b] = await db.query(`select epoch_ms(ts)::DOUBLE t, coalesce(epoch_ms(scraped_at), epoch_ms(ts))::DOUBLE taken
                               from ${T.hourly}
                               order by (epoch_ms(ts) <= ${ms} and ${ms} < epoch_ms(ts) + ${HOURMS}) desc, abs(epoch_ms(ts) - ${ms}) limit 1`);
-        sql = `select t.btih, x.seeders::DOUBLE s, x.leechers::DOUBLE l from ${pq('hourly.parquet')} x join ${t} t using (tid)
+        sql = `select t.btih, x.seeders::DOUBLE s, x.leechers::DOUBLE l, ${Z} z from ${pq('hourly.parquet')} x join ${t} t using (tid)
                where epoch_ms(x.ts) = ${b.t}`;
+        at = b.t;
         label = new Date(b.taken).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
       } else if (ms >= ext.first_six) {
         [b] = await db.query(`select epoch_ms(ts)::DOUBLE t, strftime(ts, '%Y-%m') m from ${T.six}
                               order by (epoch_ms(ts) <= ${ms} and ${ms} < epoch_ms(ts) + ${6 * HOURMS}) desc,
                                        abs(epoch_ms(ts + interval 3 hour) - ${ms}) limit 1`);
-        sql = `select t.btih, round(x.seeders_avg)::DOUBLE s, round(x.leechers_avg)::DOUBLE l from ${pq(`sixhourly/${b.m}.parquet`)} x
+        sql = `select t.btih, round(x.seeders_avg)::DOUBLE s, round(x.leechers_avg)::DOUBLE l, ${Z} z from ${pq(`sixhourly/${b.m}.parquet`)} x
                join ${t} t using (tid) where epoch_ms(x.ts) = ${b.t}`;
+        at = b.t + 5 * HOURMS;
         label = new Date(b.t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric' }) + '–' +
           new Date(b.t + 6 * HOURMS).toLocaleTimeString(undefined, { hour: 'numeric' }) + ' (average)';
       } else {
         [b] = await db.query(`select epoch_ms(day::TIMESTAMP)::DOUBLE t, year(day)::INTEGER y from ${T.daily}
                               order by (epoch_ms(day::TIMESTAMP) <= ${ms} and ${ms} < epoch_ms(day::TIMESTAMP) + ${24 * HOURMS}) desc,
                                        abs(epoch_ms(day::TIMESTAMP + interval 12 hour) - ${ms}) limit 1`);
-        sql = `select t.btih, round(x.seeders_avg)::DOUBLE s, round(x.leechers_avg)::DOUBLE l from ${pq(`daily/${b.y}.parquet`)} x
+        sql = `select t.btih, round(x.seeders_avg)::DOUBLE s, round(x.leechers_avg)::DOUBLE l, ${Z} z from ${pq(`daily/${b.y}.parquet`)} x
                join ${t} t using (tid) where epoch_ms(x.day::TIMESTAMP) = ${b.t}`;
+        at = b.t + 23 * HOURMS;
         label = new Date(b.t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) + ' (average)';
       }
       const rows = await db.query(sql);
-      return { label, counts: new Map(rows.map(r => [r.btih, { s: r.s, l: r.l }])) };
+      return { label, at, counts: new Map(rows.map(r => [r.btih, { s: r.s, l: r.l, z: r.z }])) };
     },
     // The stored hourly sample taken nearest to `ms` (excluding the current hour,
-    // whose sample is the live snapshot): { at: its scrape time, counts } or null.
+    // whose sample is the live snapshot): { at: its scrape time, hour, counts: Map(btih -> { s, z }) } or null.
     async hourlySampleNear(ms) {
       const taken = `coalesce(epoch_ms(scraped_at), epoch_ms(ts) + ${HOURMS / 2})::DOUBLE`;  // older rows lack scraped_at
       const [b] = await db.query(`select epoch_ms(ts)::DOUBLE t, ${taken} taken from ${T.hourly}
                                   where ts < (select max(ts) from ${T.hourly})
                                   order by abs(${taken} - ${ms}) limit 1`);
       if (!b) return null;
-      const rows = await db.query(`select tt.btih, x.seeders::DOUBLE s from ${pq('hourly.parquet')} x
+      const rows = await db.query(`select tt.btih, x.seeders::DOUBLE s, ${Z} z from ${pq('hourly.parquet')} x
                                    join ${pq('torrents.parquet')} tt using (tid) where epoch_ms(x.ts) = ${b.t}`);
-      return { at: b.taken, counts: new Map(rows.map(r => [r.btih, r.s])) };
+      return { at: b.taken, hour: b.t, counts: new Map(rows.map(r => [r.btih, { s: r.s, z: r.z }])) };
     },
     // Seeders over time for a few torrents, from the finest tier covering
     // [from, to]: { series: Map(btih -> [{ t, v }]), bucket: averaging bucket in ms (0 for hourly) }.
@@ -622,6 +628,7 @@ async function jsonlTrendSource(current) {
     const h = await loadHistoryText();
     rows = h.text.split('\n').filter(l => l.trim()).map(l => JSON.parse(l));
   } catch (e) { /* no history: draw from the current snapshot alone */ }
+  rows.forEach(r => splitIncomplete(r));
   if (!rows.length || rows[rows.length - 1].scrape_time < current.scrape_time) rows.push(current);
   const all = rows.map(r => ({ ...r, t: new Date(r.scrape_time).getTime(), span: 0 }));
   return {
@@ -648,8 +655,12 @@ function fmtInterval(ms) {
   const h = Math.floor(m / 60); m -= h * 60;
   return [d && d + 'd', h && h + 'h', (m || (!d && !h)) && m + 'm'].filter(Boolean).join(' ');
 }
-const statusOf = s => (s === null || s === undefined || s < 0) ? 'unknown'
-  : s === 0 ? 'dead' : s <= 2 ? 'critical' : s <= 5 ? 'endangered' : 'healthy';
+// A torrent's status from its seeders; at 0, long term ('dead') once its run
+// at 0 seeders (since z, as of `at`) has lasted the threshold, else 'lapsed'.
+const LONG_TERM_MS = 7 * 864e5;
+const statusOf = (s, z, at) => (s === null || s === undefined || s < 0) ? 'unknown'
+  : s === 0 ? (z != null && at - z >= LONG_TERM_MS ? 'dead' : 'lapsed')
+  : s <= 2 ? 'critical' : s <= 5 ? 'endangered' : 'healthy';
 
 function transitionsActive() {
   return transitions.ready && !!transitions.view && currentTab === 'transitions';
@@ -690,7 +701,7 @@ async function onTransitionsToggle() {
   transitions.map = new Map(allRows.map(r => {
     const from = a.counts.get(r.btih) || none;
     const to = b ? (b.counts.get(r.btih) || none) : { s: r.live_seeders, l: r.live_leechers };
-    return [r.btih, { old: statusOf(from.s), new: b ? statusOf(to.s) : r.danger, s0: from.s, s1: to.s, l0: from.l, l1: to.l }];
+    return [r.btih, { old: statusOf(from.s, from.z, a.at), new: b ? statusOf(to.s, to.z, b.at) : r.danger, s0: from.s, s1: to.s, l0: from.l, l1: to.l }];
   }));
   Object.assign(transitions, { key, ready: true, fromLabel: a.label, toLabel: b ? b.label : 'now' });
   render();
@@ -912,8 +923,9 @@ applySeedCollapsed();
    counts only. With a time range chosen, over that range (start vs. end, as on
    the Transitions tab); otherwise over about the last hour (the live snapshot
    against the stored hourly sample taken nearest to an hour ago). */
-const REPORT_ORDER = ['dead', 'critical', 'endangered', 'healthy', 'unknown'];
-const RANK = { dead: 0, critical: 1, endangered: 2, healthy: 3 };  // unknown has no direction
+const REPORT_ORDER = ['dead', 'lapsed', 'critical', 'endangered', 'healthy', 'unknown'];
+const RANK = { dead: 0, lapsed: 1, critical: 2, endangered: 3, healthy: 4 };  // unknown has no direction
+const INCOMPLETE = new Set(['dead', 'lapsed']);
 let reportTicket = 0;
 
 async function renderReport() {
@@ -936,15 +948,16 @@ async function renderReport() {
       const endsNow = view.to >= lastMs - 30 * 6e4;
       const [a, b] = await Promise.all([source.statusAt(view.from), endsNow ? null : source.statusAt(view.to - 1)]);
       if (mine !== reportTicket) return;
-      start = btih => statusOf((a.counts.get(btih) || {}).s);
-      end = b ? (btih => statusOf((b.counts.get(btih) || {}).s)) : null;
+      const of = (x, btih) => { const c = x.counts.get(btih) || {}; return statusOf(c.s, c.z, x.at); };
+      start = btih => of(a, btih);
+      end = b ? (btih => of(b, btih)) : null;
       [fromMs, toMs] = [view.from, view.to];
       windowText = a.label + ' → ' + (b ? b.label : 'now') + ' (' + fmtInterval(view.to - view.from) + ')';
     } else {
       const sample = await source.hourlySampleNear(lastMs - 36e5);
       if (mine !== reportTicket) return;
       if (!sample) return say('Not enough history yet: the report needs a stored sample from an earlier hour than the latest scrape.');
-      start = btih => statusOf(sample.counts.get(btih));
+      start = btih => { const c = sample.counts.get(btih) || {}; return statusOf(c.s, c.z, sample.hour); };
       end = null;
       [fromMs, toMs] = [sample.at, lastMs];
       windowText = timeFmt(sample.at) + ' → ' + timeFmt(lastMs) + ' (' + Math.round((lastMs - sample.at) / 6e4) + ' min)';
@@ -968,8 +981,8 @@ async function renderReport() {
   const tot = (pick, k) => { let x = 0; for (const f of REPORT_ORDER) for (const t of REPORT_ORDER) if (pick(f, t)) x += m[f][t][k]; return x; };
   const improved = (f, t) => f in RANK && t in RANK && RANK[t] > RANK[f];
   const worsened = (f, t) => f in RANK && t in RANK && RANK[t] < RANK[f];
-  const becameInc = (f, t) => t === 'dead' && f !== 'dead' && f !== 'unknown';
-  const leftInc = (f, t) => f === 'dead' && t !== 'dead' && t !== 'unknown';
+  const becameInc = (f, t) => INCOMPLETE.has(t) && !INCOMPLETE.has(f) && f !== 'unknown';
+  const leftInc = (f, t) => INCOMPLETE.has(f) && !INCOMPLETE.has(t) && t !== 'unknown';
   const tbFmt = x => x < 10 ? x.toFixed(1) : Math.round(x).toLocaleString();
 
   // Only show 'unknown' if anything involves it.

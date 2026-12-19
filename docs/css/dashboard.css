@@ -91,7 +91,8 @@ td.name-col { white-space: normal; word-break: break-all; max-width: 350px; font
 tr:hover { background: var(--bg2); }
 tr.jump-row { cursor: pointer; }
 tr.jump-row:hover td.name-col { text-decoration: underline; }
-tr.danger-dead { border-left: 3px solid var(--red); }
+tr.danger-dead { border-left: 3px solid var(--st-dead); }
+tr.danger-lapsed { border-left: 3px solid var(--st-lapsed); }
 tr.danger-critical { border-left: 3px solid var(--orange); }
 tr.danger-endangered { border-left: 3px solid var(--yellow); }
 tr.danger-healthy { border-left: 3px solid var(--green); }
@@ -162,7 +163,7 @@ th.plot-col[hidden] { display: none; }
 .hr-matrix td { padding: 6px 8px; text-align: center; border-radius: 4px; border: none; font-size: 14px; }
 .hr-cell { background: var(--bg); }
 .hr-up.hr-some { background: color-mix(in srgb, var(--st-healthy) calc(var(--hr-a) * 100%), var(--bg)); cursor: pointer; }
-.hr-down.hr-some { background: color-mix(in srgb, var(--st-dead) calc(var(--hr-a) * 100%), var(--bg)); cursor: pointer; }
+.hr-down.hr-some { background: color-mix(in srgb, var(--st-lapsed) calc(var(--hr-a) * 100%), var(--bg)); cursor: pointer; }
 .hr-none.hr-some { background: var(--bg3); cursor: pointer; }
 .hr-some:hover { outline: 1px solid var(--text2); }
 .hr-cell strong { display: block; color: var(--text); }

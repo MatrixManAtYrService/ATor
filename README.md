@@ -27,6 +27,12 @@ browser:                https://peerwise.observer/  →  fallback: upstream's 6-
   last 7 days, 6-hourly for the last 90, and daily for everything**. It's
   published as Parquet files.
 
+- Torrents with 0 seeders are *incomplete*, split by how long they've been
+  that way: **long term** once the store has seen one at 0 seeders for 7 days
+  straight (`LONG_TERM_DAYS` in `helper/store.py`), **transient** before that.
+  A run counts only what the store has seen, so nothing was long term until a
+  week after history began.
+
 - The page queries the Parquet files in the browser with DuckDB-WASM, reading
   only the byte ranges it needs: each range and zoom is a query against the
   finest tier that covers it.

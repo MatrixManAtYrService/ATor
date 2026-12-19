@@ -12,10 +12,11 @@ function timeAgo(isoStr) {
   return days + ' days';
 }
 
-// Status names as shown. The data says 'dead' (upstream's scraper and the
-// history files use it, and so do links); readers see 'incomplete': nobody is
-// seeding the whole torrent, though peers may still hold parts of it.
-const STATUS_LABEL = { dead: 'incomplete' };
+// Status names as shown. Incomplete: nobody is seeding the whole torrent,
+// though peers may still hold parts of it. The data calls it 'dead' (as
+// upstream's scraper does) once it has been seen at 0 seeders for the
+// long-term threshold (7 days), 'lapsed' before that.
+const STATUS_LABEL = { dead: 'incomplete (long term)', lapsed: 'incomplete (transient)' };
 const statusLabel = d => STATUS_LABEL[d] || d;
 
 function esc(s) {
@@ -66,7 +67,18 @@ async function loadSwarmData() {
   const { response, source } = await fetchFirst(DATA_SOURCES);
   const d = await response.json();
   d.source = source.label;
+  splitIncomplete(d.stats, d.rows);
   return d;
+}
+
+// Data from before the split (or from upstream) calls every torrent at 0
+// seeders 'dead'. None of them has been shown to be incomplete for long, so
+// they count as transient.
+function splitIncomplete(stats, rows) {
+  if (!stats || stats.lapsed !== undefined) return;
+  stats.lapsed = stats.dead || 0; stats.lapsed_tb = stats.dead_tb || 0;
+  stats.dead = 0; stats.dead_tb = 0;
+  if (rows) for (const r of rows) if (r.danger === 'dead') r.danger = 'lapsed';
 }
 
 async function loadHistoryText() {

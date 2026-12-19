@@ -92,11 +92,27 @@ def cycle(s3, bucket):
     run("scrape_swarm.py", "torrentlist_combined.json")
     run("generate_json.py", "swarm_triage.csv")
 
-    raw = (REPO / "swarm_triage.json").read_bytes()
-    stats = json.loads(raw)["stats"]
+    snap_path = REPO / "swarm_triage.json"
+    snap = json.loads(snap_path.read_bytes())
+    stats = snap["stats"]
     frac = stats["scraped"] / max(stats["total"], 1)
     if frac < MIN_FRAC:
         raise RuntimeError(f"only {stats['scraped']}/{stats['total']} scraped ({frac:.0%}); not publishing")
+
+    # The store splits generate_json's 'dead' (0 seeders) into long term and
+    # transient; the published snapshot carries the split.
+    store = Store(DB, memory_limit="512MB", threads=2)  # the seedbox has ~800 MB free and no swap
+    try:
+        stats, long_term = store.ingest_snapshot(snap_path)
+        store.compact()
+        written = store.export(EXPORT)
+    finally:
+        store.con.close()
+    for r in snap["rows"]:
+        if r.get("danger") == "dead" and r["btih"] not in long_term:
+            r["danger"] = "lapsed"
+    snap["stats"] = stats
+    raw = json.dumps(snap).encode()
 
     s3.put_object(
         Bucket=bucket, Key="swarm_triage.json", Body=gzip.compress(raw, 6),
@@ -112,22 +128,16 @@ def cycle(s3, bucket):
         CacheControl="public, max-age=60",
     )
 
-    publish_parquet(s3, bucket)
+    publish_parquet(s3, bucket, written)
 
     took = time.time() - started
-    log(f"published {stats['scrape_time']}: {stats['dead']} dead, {stats['critical']} critical, "
+    log(f"published {stats['scrape_time']}: {stats['dead']} incomplete long term, "
+        f"{stats['lapsed']} transient, {stats['critical']} critical, "
         f"{stats['scraped']}/{stats['total']} scraped, {took:.0f}s")
     return stats, took
 
 
-def publish_parquet(s3, bucket):
-    store = Store(DB, memory_limit="512MB", threads=2)  # the seedbox has ~800 MB free and no swap
-    try:
-        store.ingest_snapshot(REPO / "swarm_triage.json")
-        store.compact()
-        written = store.export(EXPORT)
-    finally:
-        store.con.close()
+def publish_parquet(s3, bucket, written):
     sent = json.loads(UPLOADED.read_text()) if UPLOADED.exists() else {}
     changed = 0
     for rel in written:
