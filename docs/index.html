@@ -36,7 +36,6 @@
         <div class="range-bar" id="range-bar" role="group" aria-label="Time range" hidden></div>
       </div>
       <div class="trend-chart" id="chart-torrents"><div class="sa-empty"><span class="mini-spinner"></span>Loading the latest snapshot&hellip;</div></div>
-      <div class="trend-chart lastseen-slider" id="lastseen-slider" hidden></div>
       <div class="trend-chart hourly-report" id="hourly-report"><div class="sa-empty"><span class="mini-spinner"></span>Loading the hourly report&hellip;</div></div>
     </div>
   </div>
@@ -102,6 +101,12 @@
     <button class="btn" onclick="exportMagnets()"><span class="icon icon-sm icon-download"></span> Export Magnets</button>
     <button class="btn" onclick="exportCSV()"><span class="icon icon-sm icon-download"></span> Export CSV</button>
     <button class="btn plot-clear" onclick="clearPlotted()" hidden>Clear plotted</button>
+  </div>
+
+  <div class="controls" id="cohort-controls" hidden>
+    <fieldset class="status-bank cohort-bank" id="f-cohort">
+      <legend>Last seeded <span class="icon icon-info th-info" title="By Last Seen: list only the torrents in these cohorts (the month a missing torrent was last seen with a seeder); on Transitions, the cohort at the end of the range"></span></legend>
+    </fieldset>
   </div>
 
   <div class="count-line" id="count-line"></div>

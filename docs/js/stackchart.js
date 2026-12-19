@@ -4,11 +4,14 @@
  *   title,                      // shown above the chart, names what is stacked (text or a DOM node)
  *   series: [{ key, label, color, divider, info }],   // bottom of the stack first; divider: false
  *                               // info: hover text for an (i) icon after the legend label
+ *                               // hidden: true keeps it in the legend but out of the plot
+ *                               // control: a Node appended to its legend item (e.g. a checkbox)
  *                               // blend: true fades this band into the one above (no crisp edge)
  *   bandLabels: false,          // leave the band names off the plot (the legend still has them)
  *   legendBottomFirst: true,    // legend in stack order from the bottom band (default: top first)
  *   legendFilter: s => bool,    // which series get a legend item (default: all)
  *   legendExtra: Node,          // appended to the legend (e.g. a key for the series left out)
+ *   legendRows: true,           // one legend item per row
  *   dividerWidth: px,           // the lines between bands (default 2)
  *   tipSkipZero: true,          // leave bands at 0 out of the hover tooltip
  *                               // drops the line between this band and the one above
@@ -122,7 +125,8 @@
     // Mirroring hooks; each draw() points them at its own elements.
     const link = { hoverAt() {}, hoverEnd() {}, brushAt() {}, brushEnd() {} };
     const emit = (name, ...args) => opts[name] && opts[name](...args);
-    const { title, series, fmt = n => n.toLocaleString(undefined, { maximumFractionDigits: 0 }), axisFmt = compact } = opts;
+    const { title, fmt = n => n.toLocaleString(undefined, { maximumFractionDigits: 0 }), axisFmt = compact } = opts;
+    const legendSeries = opts.series, series = opts.series.filter(s => !s.hidden);
     const points = opts.points.slice().sort((a, b) => a.t - b.t);
     root.textContent = '';
     root.classList.add('sa');
@@ -138,7 +142,8 @@
     const last = points[points.length - 1];
     const now = opts.latest || (last && last.v);
     const legend = el('div', 'sa-legend', root);
-    for (const s of opts.legendBottomFirst ? series : series.slice().reverse()) {
+    if (opts.legendRows) legend.classList.add('sa-legend-rows');
+    for (const s of opts.legendBottomFirst ? legendSeries : legendSeries.slice().reverse()) {
       if (opts.legendFilter && !opts.legendFilter(s)) continue;
       const item = el('span', 'sa-legend-item', legend);
       const sw = el('span', 'sa-swatch', item); sw.style.background = s.color;
@@ -150,6 +155,8 @@
         i.setAttribute('aria-label', s.info);
         i.setAttribute('role', 'img');
       }
+      if (s.hidden) item.classList.add('sa-legend-hidden');
+      if (s.control) item.appendChild(s.control);
     }
 
     if (opts.legendExtra) legend.appendChild(opts.legendExtra);

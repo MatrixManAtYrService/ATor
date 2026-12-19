@@ -30,8 +30,8 @@ browser:                https://peerwise.observer/  →  fallback: upstream's 6-
 - Torrents with 0 seeders are *incomplete*: **long term** if the store has
   never seen one with a seeder (as far back as its history goes), **transient**
   if it has. The store also keeps, per hour, the incomplete torrents broken
-  down by the day each was last seen with a seeder, so the page's By Last Seen
-  chart can split them at any cutoff date.
+  down by the day each was last seen with a seeder; the page's By Last Seen
+  chart groups them into monthly cohorts.
 
 - The page queries the Parquet files in the browser with DuckDB-WASM, reading
   only the byte ranges it needs: each range and zoom is a query against the

@@ -3,7 +3,7 @@
   --text: #e6edf3; --text2: #8b949e; --red: #f85149; --orange: #d29922;
   --yellow: #e3b341; --green: #3fb950; --blue: #58a6ff; --purple: #bc8cff;
   /* Status colors, validated as adjacent stacked bands on --bg2 (CVD and normal vision). */
-  --st-dead: #9b5de5; --st-lapsed: #d63336; --st-gone: #f05fb4; --st-critical: #f19100; --st-endangered: #ffe255; --st-healthy: #2e9e3d;
+  --st-dead: #9b5de5; --st-lapsed: #d63336; --st-critical: #f19100; --st-endangered: #ffe255; --st-healthy: #2e9e3d;
   --critwhite: #ffffff; --critred: #d30000; --critorange: #ec5200; --crityellow: #dfd400; --critgreen: #00c524;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }

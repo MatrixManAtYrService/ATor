@@ -30,6 +30,7 @@ function filtersFromUrl() {
   currentTab = (q.get('tab') === 'transitions' || q.get('tr') === '1') ? 'transitions' : 'states';
   setBank('f-old', q.get('old'));
   setBank('f-new', q.get('new'));
+  if (document.querySelector('#f-cohort input')) setBank('f-cohort', q.get('cohorts'));
   applyTab();
   document.getElementById('f-autorefresh').checked = q.get('ar') !== '0';
   plotSel.clear();
@@ -58,6 +59,7 @@ function filtersToUrl() {
   changes.tab = currentTab === 'transitions' ? 'transitions' : null;
   changes.old = bankToUrl('f-old');
   changes.new = bankToUrl('f-new');
+  if (document.querySelector('#f-cohort input')) changes.cohorts = bankToUrl('f-cohort');
   changes.tr = null;
   changes.ar = document.getElementById('f-autorefresh').checked ? null : '0';
   // Each pick at its color slot's position (empty for a free slot), so a shared
@@ -140,12 +142,16 @@ function render() {
   const trTab = currentTab === 'transitions';
   const oldPick = bankValues('f-old');
   const newPick = bankValues('f-new');
+  const cohorts = cohortMode() ? bankValues('f-cohort') : null;  // By Last Seen: the cohort picker
   filtered = allRows.filter(r => {
     if (trTab) {
-      // The Transitions tab has its own two filters and ignores the States ones.
+      // The Transitions tab has its own filters and ignores the States ones:
+      // old/new status, or (By Last Seen) the cohort at the range's end.
       const t = tr && transitions.map.get(r.btih);
-      return !!t && t.old !== t.new && oldPick.has(t.old) && newPick.has(t.new);
+      if (!t || t.old === t.new) return false;
+      return cohorts ? cohorts.has(t.cohort) : oldPick.has(t.old) && newPick.has(t.new);
     }
+    if (cohorts && !cohorts.has(cohortOfRow(r))) return false;
     if (danger && r.danger !== danger) return false;
     if (source && r.source !== source) return false;
     if (type === 'content' && r.is_metadata) return false;
@@ -353,18 +359,81 @@ function trendStatus(msg, failed) {
 
 let trendHashListener = null;
 let chartMetric = 'torrents';  // 'torrents' | 'tb' (metric=tb in the URL)
-// The top section's view: 'status' | 'lastseen' (chart=lastseen); Missing by
-// Last Seen's threshold day, 'YYYY-MM-DD' (cutoff=…; null:
-// the view's first day).
-let chartView = 'status', chartCutoff = null;
-let lastseenMode = 'threshold';  // By Last Seen: 'threshold' (slider) | 'cohorts' (ls=cohorts)
+// The top section's view: 'status' | 'lastseen' (chart=lastseen); By Last
+// Seen's never-seeded band hidden (nonever=1).
+let chartView = 'status', hideNever = false;
 window.setChartView = () => {};  // replaced once the charts are up
 function chartStateFromUrl() {
   const q = urlParams();
   chartMetric = q.get('metric') === 'tb' ? 'tb' : 'torrents';
   chartView = q.get('chart') === 'lastseen' ? 'lastseen' : 'status';
-  chartCutoff = /^\d{4}-\d{2}-\d{2}$/.test(q.get('cutoff') || '') ? q.get('cutoff') : null;
-  lastseenMode = q.get('ls') === 'cohorts' ? 'cohorts' : 'threshold';
+  hideNever = q.get('nonever') === '1';
+}
+
+/* Cohorts (By Last Seen): each missing torrent by the month (UTC) it was last
+   seen with a seeder, i.e. the month its run at 0 seeders began: 'YYYY-MM';
+   'never' if it has never been seen with one; 'seeded' for everything else
+   (seeded now, or not scraped). Months run from history's first to the latest,
+   and each keeps its color whatever the view. */
+let cohortMonths = [];
+const monthOf = ms => new Date(ms).toISOString().slice(0, 7);
+function setCohortMonths(firstMs, lastMs) {
+  cohortMonths = [];
+  const d = new Date(firstMs);
+  for (let t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); t <= lastMs;
+       t = Date.UTC(new Date(t).getUTCFullYear(), new Date(t).getUTCMonth() + 1, 1))
+    cohortMonths.push(monthOf(t));
+}
+const cohortLabel = m => new Date(m + '-01T00:00Z').toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' });
+// Dark (long gone) to light (recent): all reds and magentas, since they're all missing.
+function cohortColor(m) {
+  const i = cohortMonths.indexOf(m), n = cohortMonths.length;
+  const f = n > 1 ? Math.max(0, i) / (n - 1) : 1;
+  const a = [0x7a, 0x1e, 0x4a], b = [0xff, 0xa8, 0x96];
+  return '#' + a.map((v, j) => Math.round(v + (b[j] - v) * f).toString(16).padStart(2, '0')).join('');
+}
+function cohortOfRow(r) {
+  if (r.danger === 'dead') return 'never';
+  if (r.danger === 'lapsed' && r.incomplete_since) return monthOf(Date.parse(r.incomplete_since));
+  return 'seeded';
+}
+// From a stored sample: seeders s, first seeded f, run at 0 since z, as of `at`.
+function cohortOfSample(c, at) {
+  if (!c || c.s == null || c.s !== 0) return 'seeded';
+  if (c.f == null || c.f > at) return 'never';
+  return c.z != null ? monthOf(c.z) : 'seeded';
+}
+const cohortMode = () => chartView === 'lastseen' && document.querySelector('#f-cohort input') !== null;
+
+// The list's cohort picker (By Last Seen): one chip per cohort, with how many
+// of the current snapshot's torrents are in it.
+function buildCohortPicker() {
+  const box = document.getElementById('f-cohort');
+  const was = document.querySelector('#f-cohort input') ? bankToUrl('f-cohort') : urlParams().get('cohorts');
+  box.querySelectorAll('label').forEach(l => l.remove());
+  const counts = {};
+  for (const r of allRows) { const c = cohortOfRow(r); counts[c] = (counts[c] || 0) + 1; }
+  const chip = (value, label, color) => {
+    const l = document.createElement('label');
+    l.className = 'chip';
+    l.innerHTML = '<input type="checkbox" value="' + value + '" checked onchange="render()">' +
+      '<span class="badge cohort-chip"><span class="cohort-swatch" style="background:' + color + '"></span>' +
+      esc(label) + ' <span class="cohort-n">' + (counts[value] || 0).toLocaleString() + '</span></span>';
+    box.appendChild(l);
+  };
+  const css = getComputedStyle(document.documentElement);
+  chip('never', 'never seeded', css.getPropertyValue('--st-dead').trim());
+  for (const m of cohortMonths) chip(m, cohortLabel(m), cohortColor(m));
+  chip('seeded', 'seeded now', 'var(--text2)');
+  setBank('f-cohort', was);
+}
+
+// By Last Seen swaps the Transitions tab's status pickers for the cohort picker
+// (shown on both tabs).
+function applyListPickers() {
+  const on = chartView === 'lastseen';
+  document.getElementById('cohort-controls').hidden = !on;
+  for (const el of document.querySelectorAll('#f-old, #f-new, #transitions-controls > .transition-arrow')) el.hidden = on;
 }
 let trendZoom = null;  // { to(fromMs, toMs), out() } once the trend charts are up
 async function renderTrendCharts(current) {
@@ -475,7 +544,6 @@ async function renderTrendCharts(current) {
     }
     if (mine !== ticket) return;  // a later click won
     shownRows = rows; shownView = view;
-    buildThresholdSlider(view);
     paint();
   }
 
@@ -493,116 +561,64 @@ async function renderTrendCharts(current) {
       }
     }
     document.getElementById('hourly-report').hidden = chartView !== 'status';
-    document.getElementById('lastseen-slider').hidden = chartView !== 'lastseen' || lastseenMode !== 'threshold';
+    document.getElementById('chart-torrents').classList.toggle('tall', chartView === 'lastseen');
+    applyListPickers();
   }
   window.setChartView = v => {
     if (v === chartView) return;
     chartView = v;
     setUrlParams({ chart: v === 'lastseen' ? 'lastseen' : null });
     show();
+    render();
   };
+  setCohortMonths(firstMs, lastMs);
+  buildCohortPicker();
 
   // One chart; its header has the Torrents | Terabytes toggle (the shapes are
-  // close, so both at once mostly repeat each other). Missing by Last Seen's
-  // threshold slider sits under the chart.
+  // close, so both at once mostly repeat each other).
   let shownRows = null, shownView = null;
-  // Missing by Last Seen's threshold: a day (UTC) within the view, from the
-  // slider under the chart (cutoff=YYYY-MM-DD in the URL; default: the view's
-  // first day). The breakdown is by day, so the slider steps by days.
-  const DAY = 864e5;
   const dayIso = ms => new Date(ms).toISOString().slice(0, 10);
-  const viewDays = view => [Math.floor(Math.max(view.from, firstMs) / DAY), Math.floor(Math.min(view.to, lastMs) / DAY)];
-  function thresholdMs(view) {
-    const [lo, hi] = viewDays(view);
-    const d = chartCutoff ? Math.floor(Date.parse(chartCutoff + 'T00:00Z') / DAY) : lo;
-    return Math.min(hi, Math.max(lo, d)) * DAY;
-  }
-  let paintQueued = false;
-  function buildThresholdSlider(view) {
-    const box = document.getElementById('lastseen-slider');
-    box.textContent = '';
-    box.hidden = chartView !== 'lastseen' || lastseenMode !== 'threshold';
-    if (box.hidden) return;
-    const [lo, hi] = viewDays(view);
-    const lab = document.createElement('label');
-    lab.className = 'threshold';
-    lab.append('Threshold');
-    const range = document.createElement('input');
-    range.type = 'range'; range.min = lo; range.max = hi; range.step = 1;
-    range.value = thresholdMs(view) / DAY;
-    range.disabled = hi <= lo;
-    range.setAttribute('aria-label', 'Threshold day');
-    const out = document.createElement('output');
-    out.textContent = dayIso(thresholdMs(view));
-    const edge = ms => { const e = document.createElement('span'); e.className = 'threshold-edge'; e.textContent = dayIso(ms); return e; };
-    range.addEventListener('input', () => {
-      chartCutoff = dayIso(range.value * DAY);
-      out.textContent = chartCutoff;
-      if (!paintQueued) { paintQueued = true; requestAnimationFrame(() => { paintQueued = false; paint(); }); }
-    });
-    range.addEventListener('change', () => setUrlParams({ cutoff: chartCutoff }));
-    lab.append(out, edge(lo * DAY), range, edge(hi * DAY));
-    box.appendChild(lab);
-  }
 
-  // By Last Seen as cohorts: one band per day, week or month in which the
-  // missing torrents were last seeded (by the view's length), oldest at the
-  // bottom above the never-seeded ones, darkest to lightest. Cohorts older
-  // than the view's start share one band, and so do the oldest ones past 14.
-  function cohortSeries(rows, view) {
-    const span = view.to - Math.max(view.from, firstMs);
-    const unit = span <= 21 * DAY ? 'day' : span <= 150 * DAY ? 'week' : 'month';
-    const bucket = ms => {
-      if (unit === 'day') return Math.floor(ms / DAY) * DAY;
-      const d = new Date(ms);
-      if (unit === 'week') return Math.floor(ms / DAY) * DAY - ((d.getUTCDay() + 6) % 7) * DAY;
-      return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
-    };
-    const nameOf = ms => unit === 'month'
-      ? new Date(ms).toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' })
-      : (unit === 'week' ? 'week of ' : '') + dayIso(ms);
-    let start = bucket(Math.max(view.from, firstMs));
-    const keys = new Set();
-    for (const r of rows) for (const x of r.lastseen) if (x.since != null) keys.add(Math.max(bucket(x.since), start - 1));
-    let cohorts = [...keys].filter(k => k >= start).sort((a, b) => a - b);
-    let hasBefore = keys.has(start - 1);
-    const MAX = 14;
-    if (cohorts.length > MAX) { start = cohorts[cohorts.length - MAX]; cohorts = cohorts.slice(-MAX); hasBefore = true; }
-    const keyOf = since => since == null ? 'never' : bucket(since) < start ? 'before' : 'c' + bucket(since);
-    // dark (long gone) to light (recent), all reds and magentas: they're all missing
-    const ramp = i => { const f = cohorts.length > 1 ? i / (cohorts.length - 1) : 1;
-      const a = [0x7a, 0x1e, 0x4a], b = [0xff, 0xa8, 0x96];
-      return '#' + a.map((v, j) => Math.round(v + (b[j] - v) * f).toString(16).padStart(2, '0')).join(''); };
+  // By Last Seen: the missing torrents, never-seeded at the bottom (hideable,
+  // so the cohorts stand out), then one band per monthly cohort, oldest first.
+  function cohortSeries(rows) {
     const first = dayIso(firstMs);
+    const hide = document.createElement('label');
+    hide.className = 'legend-hide';
+    const box = document.createElement('input');
+    box.type = 'checkbox'; box.checked = hideNever;
+    box.addEventListener('change', () => { hideNever = box.checked; setUrlParams({ nonever: hideNever ? '1' : null }); paint(); });
+    hide.append(box, ' hide');
     const chartSeries = [
       { key: 'never', color: resolve('var(--st-dead)'), divider: false, label: 'Not seeded since ' + first,
-        info: '0 seeders, and never seen with a seeder since history began (' + first + ')' },
-      ...(hasBefore ? [{ key: 'before', color: '#5c1638', label: 'Last seeded before ' + nameOf(start),
-        info: '0 seeders; last seen with a seeder before ' + nameOf(start) }] : []),
-      ...cohorts.map((c, i) => ({ key: 'c' + c, color: ramp(i), label: 'Last seeded ' + nameOf(c),
-        info: '0 seeders; last seen with a seeder in ' + (unit === 'month' ? nameOf(c) : unit === 'week' ? 'the ' + nameOf(c) : nameOf(c)) })),
+        info: '0 seeders, and never seen with a seeder since history began (' + first + ')', hidden: hideNever, control: hide },
+      ...cohortMonths.map(m => ({ key: m, color: cohortColor(m), label: 'Last seeded ' + cohortLabel(m),
+        info: '0 seeders; last seen with a seeder in ' + cohortLabel(m) })),
     ];
     const zero = Object.fromEntries(chartSeries.flatMap(s => [[s.key, 0], [s.key + '_tb', 0]]));
     const data = rows.map(r => {
       const v = { t: r.t, span: r.span, ...zero };
-      for (const x of r.lastseen) { const key = keyOf(x.since); v[key] += x.n; v[key + '_tb'] += x.tb; }
+      for (const x of r.lastseen) {
+        const key = x.since == null ? 'never' : monthOf(x.since);
+        if (key in v) { v[key] += x.n; v[key + '_tb'] += x.tb; }
+      }
       return v;
     });
-    // The cohorts' key: one gradient from the oldest to the newest, with their
-    // current total (hover the chart for each one's count).
+    // The cohorts' key: one gradient from the oldest month to the newest, with
+    // their current total (hover the chart for each month's count).
     const key = document.createElement('span');
     key.className = 'sa-legend-item cohort-key';
-    const cs = chartSeries.filter(s => s.key !== 'never');
+    const cs = chartSeries.slice(1);
     const lastV = data.length ? data[data.length - 1] : {};
-    const total = cs.reduce((a, s) => a + (lastV[(chartMetric === 'tb' ? s.key + '_tb' : s.key)] || 0), 0);
+    const total = cs.reduce((a, s) => a + (lastV[chartMetric === 'tb' ? s.key + '_tb' : s.key] || 0), 0);
     const strong = document.createElement('strong');
-    strong.textContent = chartMetric === 'tb' ? Math.round(total).toLocaleString() + ' TB' : Math.round(total).toLocaleString();
+    strong.textContent = Math.round(total).toLocaleString() + (chartMetric === 'tb' ? ' TB' : '');
     const bar = document.createElement('span');
     bar.className = 'cohort-ramp';
-    bar.style.background = 'linear-gradient(to right, ' + cs.map(s => s.color).join(', ') + ')';
+    bar.style.background = cs.length > 1 ? 'linear-gradient(to right, ' + cs.map(s => s.color).join(', ') + ')' : cs[0].color;
     const lab = (t, cls) => { const e = document.createElement('span'); e.className = cls || 'sa-legend-label'; e.textContent = t; return e; };
-    if (cs.length) key.append(strong, lab('Last seeded'), lab(cs[0].label.replace(/^Last seeded /, ''), 'cohort-end'), bar,
-      lab(cs[cs.length - 1].label.replace(/^Last seeded /, ''), 'cohort-end'), lab('(' + unit + 's)'));
+    key.append(strong, lab('Seeded before, last in'), lab(cohortLabel(cohortMonths[0]), 'cohort-end'), bar,
+      lab(cohortLabel(cohortMonths[cohortMonths.length - 1]), 'cohort-end'));
     return { chartSeries, data, key };
   }
 
@@ -625,54 +641,14 @@ async function renderTrendCharts(current) {
     }
     head.appendChild(toggle);
     const lastseen = chartView === 'lastseen';
-    if (lastseen) {  // two ways to show it, while we compare them
-      const modes = document.createElement('span');
-      modes.className = 'metric-toggle';
-      for (const [m, label] of [['threshold', 'Threshold'], ['cohorts', 'Cohorts']]) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.textContent = label;
-        b.setAttribute('aria-pressed', String(m === lastseenMode));
-        b.addEventListener('click', () => {
-          if (lastseenMode === m) return;
-          lastseenMode = m;
-          setUrlParams({ ls: m === 'cohorts' ? 'cohorts' : null });
-          buildThresholdSlider(view);
-          paint();
-        });
-        modes.appendChild(b);
-      }
-      head.appendChild(modes);
-    }
 
     let chartSeries = series, latest, data = rows, cohortKey = null;
-    if (lastseen && lastseenMode === 'cohorts') {
-      ({ chartSeries, data, key: cohortKey } = cohortSeries(rows, view));
-    } else if (lastseen) {
-      // Seeded torrents left out; incomplete ones split at the threshold day.
-      const T = thresholdMs(view), first = dayIso(firstMs), thr = dayIso(T);
-      chartSeries = [
-        { key: 'never', color: resolve('var(--st-dead)'), divider: false, label: 'Not seeded since ' + first,
-          info: '0 seeders, and never seen with a seeder since history began (' + first + ')' },
-        { key: 'before', color: resolve('var(--st-gone)'), divider: false, label: 'Seeded, but not since ' + thr,
-          info: '0 seeders; seen with a seeder before ' + thr + ', but not since' },
-        { key: 'after', color: resolve('var(--st-lapsed)'), label: 'Last seeded more recently than ' + thr,
-          info: '0 seeders; last seen with a seeder on or after ' + thr },
-      ];
-      data = rows.map(r => {
-        const v = { t: r.t, span: r.span, never: 0, before: 0, after: 0, never_tb: 0, before_tb: 0, after_tb: 0 };
-        for (const x of r.lastseen) {
-          const key = x.since == null ? 'never' : x.since < T ? 'before' : 'after';
-          v[key] += x.n; v[key + '_tb'] += x.tb;
-        }
-        return v;
-      });
-    }
+    if (lastseen) ({ chartSeries, data, key: cohortKey } = cohortSeries(rows));
     const pick = r => Object.fromEntries(chartSeries.map(s => [s.key, r[k(s.key)]]));
     if (!lastseen) latest = pick(current);  // By Last Seen: its last point is the latest scrape
     stackedArea(document.getElementById('chart-torrents'), {
       series: chartSeries, domain: [view.from, view.to], title: head, bandLabels: false, legendBottomFirst: lastseen,
-      ...(cohortKey ? { legendFilter: s => s.key === 'never', legendExtra: cohortKey, dividerWidth: 1, tipSkipZero: true } : {}),
+      ...(cohortKey ? { legendFilter: s => s.key === 'never', legendExtra: cohortKey, legendRows: true, dividerWidth: 1, tipSkipZero: true } : {}),
       ...(tbMode ? { fmt: tb } : {}),
       latest,
       points: data.map(r => ({ t: new Date(r.t), span: r.span, v: pick(r) })),
@@ -757,7 +733,7 @@ async function parquetTrendSource(lastMs) {
         [b] = await db.query(`select epoch_ms(ts)::DOUBLE t, coalesce(epoch_ms(scraped_at), epoch_ms(ts))::DOUBLE taken
                               from ${T.hourly}
                               order by (epoch_ms(ts) <= ${ms} and ${ms} < epoch_ms(ts) + ${HOURMS}) desc, abs(epoch_ms(ts) - ${ms}) limit 1`);
-        sql = `select t.btih, x.seeders::DOUBLE s, x.leechers::DOUBLE l, ${F} f from ${pq('hourly.parquet')} x join ${t} t using (tid)
+        sql = `select t.btih, x.seeders::DOUBLE s, x.leechers::DOUBLE l, ${F} f, epoch_ms(x.zero_since)::DOUBLE z from ${pq('hourly.parquet')} x join ${t} t using (tid)
                where epoch_ms(x.ts) = ${b.t}`;
         at = b.t;
         label = new Date(b.taken).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -765,7 +741,7 @@ async function parquetTrendSource(lastMs) {
         [b] = await db.query(`select epoch_ms(ts)::DOUBLE t, strftime(ts, '%Y-%m') m from ${T.six}
                               order by (epoch_ms(ts) <= ${ms} and ${ms} < epoch_ms(ts) + ${6 * HOURMS}) desc,
                                        abs(epoch_ms(ts + interval 3 hour) - ${ms}) limit 1`);
-        sql = `select t.btih, round(x.seeders_avg)::DOUBLE s, round(x.leechers_avg)::DOUBLE l, ${F} f from ${pq(`sixhourly/${b.m}.parquet`)} x
+        sql = `select t.btih, round(x.seeders_avg)::DOUBLE s, round(x.leechers_avg)::DOUBLE l, ${F} f, epoch_ms(x.zero_since)::DOUBLE z from ${pq(`sixhourly/${b.m}.parquet`)} x
                join ${t} t using (tid) where epoch_ms(x.ts) = ${b.t}`;
         at = b.t;
         label = new Date(b.t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric' }) + '–' +
@@ -774,13 +750,13 @@ async function parquetTrendSource(lastMs) {
         [b] = await db.query(`select epoch_ms(day::TIMESTAMP)::DOUBLE t, year(day)::INTEGER y from ${T.daily}
                               order by (epoch_ms(day::TIMESTAMP) <= ${ms} and ${ms} < epoch_ms(day::TIMESTAMP) + ${24 * HOURMS}) desc,
                                        abs(epoch_ms(day::TIMESTAMP + interval 12 hour) - ${ms}) limit 1`);
-        sql = `select t.btih, round(x.seeders_avg)::DOUBLE s, round(x.leechers_avg)::DOUBLE l, ${F} f from ${pq(`daily/${b.y}.parquet`)} x
+        sql = `select t.btih, round(x.seeders_avg)::DOUBLE s, round(x.leechers_avg)::DOUBLE l, ${F} f, epoch_ms(x.zero_since)::DOUBLE z from ${pq(`daily/${b.y}.parquet`)} x
                join ${t} t using (tid) where epoch_ms(x.day::TIMESTAMP) = ${b.t}`;
         at = b.t;
         label = new Date(b.t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) + ' (average)';
       }
       const rows = await db.query(sql);
-      return { label, at, counts: new Map(rows.map(r => [r.btih, { s: r.s, l: r.l, f: r.f }])) };
+      return { label, at, counts: new Map(rows.map(r => [r.btih, { s: r.s, l: r.l, f: r.f, z: r.z }])) };
     },
     // The stored hourly sample taken nearest to `ms` (excluding the current hour,
     // whose sample is the live snapshot): { at: its scrape time, hour, counts: Map(btih -> { s, f }) } or null.
@@ -925,7 +901,8 @@ async function onTransitionsToggle() {
   transitions.map = new Map(allRows.map(r => {
     const from = a.counts.get(r.btih) || none;
     const to = b ? (b.counts.get(r.btih) || none) : { s: r.live_seeders, l: r.live_leechers };
-    return [r.btih, { old: statusOf(from.s, from.f, a.at), new: b ? statusOf(to.s, to.f, b.at) : r.danger, s0: from.s, s1: to.s, l0: from.l, l1: to.l }];
+    return [r.btih, { old: statusOf(from.s, from.f, a.at), new: b ? statusOf(to.s, to.f, b.at) : r.danger,
+      cohort: b ? cohortOfSample(b.counts.get(r.btih), b.at) : cohortOfRow(r), s0: from.s, s1: to.s, l0: from.l, l1: to.l }];
   }));
   Object.assign(transitions, { key, ready: true, fromLabel: a.label, toLabel: b ? b.label : 'now' });
   render();
