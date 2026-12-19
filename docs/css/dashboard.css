@@ -1,16 +1,15 @@
-/* Header — CSS Grid layout
-   Row 1: title | torrent-stats | tb-stats | help
-   Row 2: seedgen spans under title+stats  | help continues */
+/* Header — one column, top to bottom:
+   title + last scrape | trend charts (full width) | how to help | seed generator | its result */
 .header-row {
   display: grid;
-  grid-template-columns: auto 1fr minmax(250px, 380px);
-  grid-template-rows: auto auto auto 1fr;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
-    "title    stats     help"
-    "seedgen  seedgen   help"
-    "result   result    help"
-    ".        .         help";
-  gap: 4px 16px;
+    "title"
+    "stats"
+    "help"
+    "seedgen"
+    "result";
+  gap: 10px;
   margin-bottom: 8px;
   align-items: start;
 }
@@ -33,7 +32,7 @@
 .sa-legend-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .sa-legend strong { color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; }
 .sa-swatch { width: 10px; height: 10px; border-radius: 2px; }
-.sa-plot { position: relative; height: 140px; }
+.sa-plot { position: relative; height: 170px; }
 .sa-plot svg { display: block; }
 .sa-axis text { fill: var(--text2); font-size: 10px; font-variant-numeric: tabular-nums; }
 .sa-grid { stroke: var(--bg3); stroke-width: 1; }
@@ -45,7 +44,7 @@
 .sa-tip-row strong { color: var(--text); min-width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
 .sa-tip-label { color: var(--text2); }
 .sa-tip-key { width: 10px; height: 3px; border-radius: 2px; }
-.sa-table { max-height: 140px; overflow: auto; font-size: 11px; }
+.sa-table { max-height: 170px; overflow: auto; font-size: 11px; }
 .sa-table table { border-collapse: collapse; width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
 .sa-table th, .sa-table td { padding: 2px 6px; text-align: right; border-bottom: 1px solid var(--bg3); white-space: nowrap; }
 .sa-table th:first-child, .sa-table td:first-child { text-align: left; }
@@ -110,23 +109,15 @@ tr.danger-healthy { border-left: 3px solid var(--green); }
 .mag.ok { color: var(--green); border-color: var(--green); }
 
 /* How to help */
-.help-box { grid-area: help; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; font-size: 12px; line-height: 1.6; align-self: stretch; }
-.help-box h3 { font-size: 14px; margin-bottom: 6px; color: var(--text); text-align: center; }
-.help-box ol { padding-left: 20px; }
+.help-box { grid-area: help; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 16px; font-size: 12px; line-height: 1.6; }
+.help-box h3 { font-size: 14px; margin-bottom: 4px; color: var(--text); }
+.help-box ol { padding-left: 20px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 32px; }
+@media (max-width: 1000px) { .help-box ol { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .help-box ol { grid-template-columns: minmax(0, 1fr); } }
 .help-box code { background: var(--bg3); padding: 1px 5px; border-radius: 3px; font-size: 10px; }
 
 /* Responsive */
 @media (max-width: 768px) {
-  .header-row {
-    grid-template-columns: 1fr;
-    grid-template-rows: none;
-    grid-template-areas:
-      "title"
-      "stats"
-      "seedgen"
-      "result"
-      "help";
-  }
   .stats-grid { width: 100%; }
   .stats-wrap { grid-template-columns: 1fr; }
   .bulk-gen-inner { flex-direction: column; align-items: stretch; }
