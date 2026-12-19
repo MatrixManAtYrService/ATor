@@ -576,6 +576,14 @@ async function renderTrendCharts(current) {
     }
     if (mine !== ticket) return;  // a later click won
     shownRows = rows; shownView = view;
+    // A cohort picked for the list that has no torrents anywhere in the new
+    // range isn't on the chart either: go back to All.
+    const sel = document.getElementById('f-cohort');
+    if (chartView === 'lastseen' && sel.value) {
+      const inView = rows.some(r => r.t >= view.from && r.t <= view.to &&
+        r.lastseen.some(x => x.n > 0 && (x.since == null ? 'never' : monthOf(x.since)) === sel.value));
+      if (!inView) { sel.value = ''; render(); }
+    }
     paint();
   }
 
