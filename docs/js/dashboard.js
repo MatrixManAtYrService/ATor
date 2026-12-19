@@ -353,16 +353,15 @@ function trendStatus(msg, failed) {
 
 let trendHashListener = null;
 let chartMetric = 'torrents';  // 'torrents' | 'tb' (metric=tb in the URL)
-// The top section's view: 'status' | 'lastseen' (chart=lastseen); a log y axis
-// (log=1); Missing by Last Seen's threshold day, 'YYYY-MM-DD' (cutoff=…; null:
+// The top section's view: 'status' | 'lastseen' (chart=lastseen); Missing by
+// Last Seen's threshold day, 'YYYY-MM-DD' (cutoff=…; null:
 // the view's first day).
-let chartView = 'status', chartLog = false, chartCutoff = null;
+let chartView = 'status', chartCutoff = null;
 window.setChartView = () => {};  // replaced once the charts are up
 function chartStateFromUrl() {
   const q = urlParams();
   chartMetric = q.get('metric') === 'tb' ? 'tb' : 'torrents';
   chartView = q.get('chart') === 'lastseen' ? 'lastseen' : 'status';
-  chartLog = q.get('log') === '1';
   chartCutoff = /^\d{4}-\d{2}-\d{2}$/.test(q.get('cutoff') || '') ? q.get('cutoff') : null;
 }
 let trendZoom = null;  // { to(fromMs, toMs), out() } once the trend charts are up
@@ -502,8 +501,8 @@ async function renderTrendCharts(current) {
   };
 
   // One chart; its header has the Torrents | Terabytes toggle (the shapes are
-  // close, so both at once mostly repeat each other), By Last Seen's cutoff, and
-  // the log scale.
+  // close, so both at once mostly repeat each other). Missing by Last Seen's
+  // threshold slider sits under the chart.
   let shownRows = null, shownView = null;
   // Missing by Last Seen's threshold: a day (UTC) within the view, from the
   // slider under the chart (cutoff=YYYY-MM-DD in the URL; default: the view's
@@ -562,13 +561,6 @@ async function renderTrendCharts(current) {
     }
     head.appendChild(toggle);
     const lastseen = chartView === 'lastseen';
-    const logLab = document.createElement('label');
-    logLab.className = 'chart-opt';
-    const logBox = document.createElement('input');
-    logBox.type = 'checkbox'; logBox.checked = chartLog;
-    logBox.addEventListener('change', () => { chartLog = logBox.checked; setUrlParams({ log: chartLog ? '1' : null }); paint(); });
-    logLab.append(logBox, ' Log scale');
-    head.appendChild(logLab);
 
     let chartSeries = series, latest, data = rows;
     if (lastseen) {
@@ -577,8 +569,8 @@ async function renderTrendCharts(current) {
       chartSeries = [
         { key: 'never', color: resolve('var(--st-dead)'), divider: false, label: 'Not seeded since ' + first,
           info: '0 seeders, and never seen with a seeder since history began (' + first + ')' },
-        { key: 'before', color: resolve('var(--st-gone)'), divider: false, label: 'Not seeded since ' + thr,
-          info: '0 seeders; last seen with a seeder before ' + thr },
+        { key: 'before', color: resolve('var(--st-gone)'), divider: false, label: 'Seeded, but not since ' + thr,
+          info: '0 seeders; seen with a seeder before ' + thr + ', but not since' },
         { key: 'after', color: resolve('var(--st-lapsed)'), label: 'Last seeded more recently than ' + thr,
           info: '0 seeders; last seen with a seeder on or after ' + thr },
       ];
@@ -594,7 +586,7 @@ async function renderTrendCharts(current) {
     const pick = r => Object.fromEntries(chartSeries.map(s => [s.key, r[k(s.key)]]));
     if (!lastseen) latest = pick(current);  // By Last Seen: its last point is the latest scrape
     stackedArea(document.getElementById('chart-torrents'), {
-      series: chartSeries, domain: [view.from, view.to], title: head, bandLabels: false, log: chartLog,
+      series: chartSeries, domain: [view.from, view.to], title: head, bandLabels: false,
       ...(tbMode ? { fmt: tb } : {}),
       latest,
       points: data.map(r => ({ t: new Date(r.t), span: r.span, v: pick(r) })),

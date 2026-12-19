@@ -6,7 +6,6 @@
  *                               // info: hover text for an (i) icon after the legend label
  *                               // blend: true fades this band into the one above (no crisp edge)
  *   bandLabels: false,          // leave the band names off the plot (the legend still has them)
- *   log: true,                  // logarithmic y axis (stack edges at their cumulative values, from 1)
  *                               // drops the line between this band and the one above
  *   points: [{ t: Date, v: { key: number }, span? }],   // any spacing; x is real time;
  *                               // span (ms): the point summarizes a bucket that long, centred on t
@@ -184,8 +183,7 @@
     const [t0, t1] = opts.domain || [points[0].t.getTime(), last.t.getTime()];
     const yMaxRaw = Math.max(...points.map(p => series.reduce((a, s) => a + (p.v[s.key] || 0), 0)));
     const yStep = niceStep(yMaxRaw, 3);
-    const yMax = opts.log ? Math.pow(10, Math.max(1, Math.ceil(Math.log10(Math.max(yMaxRaw, 1)))))
-      : Math.ceil(yMaxRaw / yStep) * yStep;
+    const yMax = Math.ceil(yMaxRaw / yStep) * yStep;
 
     let svgEl, W, H;
     function draw() {
@@ -197,16 +195,11 @@
       plotWrap.insertBefore(svgEl, tip);
       const iw = W - M.left - M.right, ih = H - M.top - M.bottom;
       const x = t => M.left + ((t - t0) / (t1 - t0)) * iw;
-      const y = opts.log
-        ? v => M.top + ih - (Math.log10(Math.max(v, 1)) / Math.log10(yMax)) * ih
-        : v => M.top + ih - (v / yMax) * ih;
+      const y = v => M.top + ih - (v / yMax) * ih;
 
       // Grid + y axis (recessive).
       const g = svg('g', { class: 'sa-axis' }, svgEl);
-      const gridVals = [];
-      if (opts.log) for (let v = 1; v <= yMax; v *= 10) gridVals.push(v);
-      else for (let v = 0; v <= yMax + 1e-9; v += yStep) gridVals.push(v);
-      for (const v of gridVals) {
+      for (let v = 0; v <= yMax + 1e-9; v += yStep) {
         svg('line', { x1: M.left, x2: M.left + iw, y1: y(v), y2: y(v), class: 'sa-grid' }, g);
         svg('text', { x: M.left - 6, y: y(v) + 3.5, 'text-anchor': 'end' }, g).textContent = axisFmt(v);
       }
