@@ -302,6 +302,8 @@ async function renderTrendCharts(current) {
   if (!source) source = await jsonlTrendSource(current);
   const firstMs = source.first;
 
+  // Choosing an interval (a range button other than All, or a drag) also opens
+  // the Transitions tab; links, auto-refresh and Zoom out leave the tab alone.
   // The view is a stack: a range button replaces it, a drag pushes onto it,
   // "Zoom out" (or a double-click on a chart) pops it.
   const DAYMS = 864e5;
@@ -317,7 +319,7 @@ async function renderTrendCharts(current) {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = label;
-    b.addEventListener('click', () => { stack = [preset(label, ms)]; show(); });
+    b.addEventListener('click', () => { stack = [preset(label, ms)]; show(); if (label !== 'All') setTab('transitions'); });
     bar.appendChild(b);
     return [label, b];
   });
@@ -368,7 +370,7 @@ async function renderTrendCharts(current) {
     const pts = pick => rows.map(r => ({ t: new Date(r.t), span: r.span, v: pick(r) }));
     const common = {
       series, domain: [view.from, view.to],
-      onBrush: (from, to) => { stack.push({ label: 'custom', custom: true, from, to }); show(); },
+      onBrush: (from, to) => { stack.push({ label: 'custom', custom: true, from, to }); show(); setTab('transitions'); },
       onReset: zoomOut,
     };
     // Both charts share a time axis; hovering or dragging in one shows in the other.
