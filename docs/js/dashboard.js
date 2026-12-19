@@ -528,7 +528,10 @@ async function parquetTrendSource(lastMs) {
       (select epoch_ms(min(day)::TIMESTAMP)::DOUBLE from ${T.daily}) as first_day,
       (select epoch_ms(min(ts))::DOUBLE from ${T.six}) as first_six,
       (select epoch_ms(min(ts))::DOUBLE from ${T.hourly}) as first_hour`);
-  const latestHourly = `(select epoch_ms(ts)::DOUBLE t, 0::DOUBLE span, ${STATUS_COLS} from ${T.hourly} order by ts desc limit 1)`;
+  // Hourly rows are stamped with their hour's start, but the latest one is the
+  // current snapshot: plot it at the scrape time so the bands reach "now".
+  const hourlyT = `case when ts = (select max(ts) from ${T.hourly}) then ${lastMs}::DOUBLE else epoch_ms(ts)::DOUBLE end`;
+  const latestHourly = `(select ${hourlyT} t, 0::DOUBLE span, ${STATUS_COLS} from ${T.hourly} order by ts desc limit 1)`;
   return {
     first: ext.first_day,
     // Every torrent's seeders in the stored bucket containing ms (else the nearest),
@@ -565,7 +568,7 @@ async function parquetTrendSource(lastMs) {
       const len = to - from;
       let sql;
       if (from >= ext.first_hour - HOURMS && len <= 8 * 864e5) {
-        sql = `select epoch_ms(ts)::DOUBLE t, 0::DOUBLE span, ${STATUS_COLS} from ${T.hourly}`;
+        sql = `select ${hourlyT} t, 0::DOUBLE span, ${STATUS_COLS} from ${T.hourly}`;
         return db.query(`select * from (${sql}) where t between ${from - HOURMS} and ${to + HOURMS} order by t`);
       }
       const [bucket, q] = (from >= ext.first_six && len <= 120 * 864e5)

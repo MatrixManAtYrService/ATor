@@ -229,15 +229,20 @@
       const inside = xs.map((xx, j) => j).filter(j => xs[j] >= M.left - 0.5 && xs[j] <= M.left + iw + 0.5);
       if (!inside.length) return;  // nothing to hover: link keeps its last (or no-op) hooks
 
-      // Labels inside each band at the right end, only where they fit.
-      const lastSt = stacks[inside[inside.length - 1]];
+      // Labels inside each band at its right end, only where they fit. The bands
+      // stop at the last point unless one lies past the edge, and a label's ink
+      // is chosen for its band, so it must not run onto the background.
+      const li = inside[inside.length - 1];
+      const lastSt = stacks[li];
+      const bandRight = li < xs.length - 1 ? M.left + iw : xs[li];
       series.forEach((s, i) => {
         const [a, b] = lastSt[i];
         const hpx = y(a) - y(b);
         if (hpx < 15) return;
-        const lab = svg('text', { x: M.left + iw - 6, y: (y(a) + y(b)) / 2 + 4, 'text-anchor': 'end',
+        const lab = svg('text', { x: bandRight - 6, y: (y(a) + y(b)) / 2 + 4, 'text-anchor': 'end',
           class: 'sa-band-label', fill: inkFor(s.color) }, svgEl);
         lab.textContent = s.label;
+        if (lab.getComputedTextLength() > bandRight - M.left - 12) lab.remove();
       });
 
       // Crosshair, brush, and the hit area that drives both.
