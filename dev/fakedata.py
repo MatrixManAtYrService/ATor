@@ -148,7 +148,8 @@ def build(store, days, total):
         long = f"({seeders} = 0 and (first_seeded is null or first_seeded > {at}))"
         lapsed = f"({seeders} = 0 and first_seeded <= {at})"
         conds = [("dead", long), ("lapsed", lapsed), ("critical", f"{seeders} between 1 and 2"),
-                 ("endangered", f"{seeders} between 3 and 5"), ("healthy", f"{seeders} > 5")]
+                 ("endangered", f"{seeders} between 3 and 5"), ("healthy", f"{seeders} > 5")] + \
+                [(f"s{k}", f"{seeders} = {k}") for k in range(1, 6)]
         return f"""select {time_col} as "{time_col}", count(*) total, count({seeders}) scraped,
               {', '.join(f'count(*) filter ({w}) {k}' for k, w in conds)},
               {', '.join(f'round(coalesce(sum(size_gb) filter ({w}), 0) / 1024, 1) {k}_tb' for k, w in conds)},

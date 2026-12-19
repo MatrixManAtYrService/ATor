@@ -349,6 +349,18 @@ const STATUS_SERIES = [
   { key: 'endangered', label: 'Endangered', color: 'var(--st-endangered)', divider: false, blend: true, info: '3–5 seeders' },
   { key: 'healthy', label: 'Healthy', color: 'var(--st-healthy)', info: 'More than 5 seeders' },
 ];
+// With per-count data (s1..s5): a discrete step for each seeder count below
+// healthy, orange (1, critical) to yellow (5, endangered).
+const STEP_SERIES = (() => {
+  const a = [0xf1, 0x91, 0x00], b = [0xff, 0xe2, 0x55];  // --st-critical to --st-endangered
+  const steps = [1, 2, 3, 4, 5].map(k => {
+    const f = (k - 1) / 4;
+    return { key: 's' + k, label: k + (k === 1 ? ' seeder' : ' seeders'), divider: false,
+      color: '#' + a.map((v, j) => Math.round(v + (b[j] - v) * f).toString(16).padStart(2, '0')).join(''),
+      info: (k <= 2 ? 'Critical' : 'Endangered') + ': exactly ' + k + (k === 1 ? ' seeder' : ' seeders') };
+  });
+  return [STATUS_SERIES[0], STATUS_SERIES[1], ...steps, STATUS_SERIES[4]];
+})();
 
 // Until the charts are drawn, their placeholders say what they're waiting on.
 function trendStatus(msg, failed) {
@@ -442,7 +454,8 @@ let trendZoom = null;  // { to(fromMs, toMs), out() } once the trend charts are 
 async function renderTrendCharts(current) {
   const css = getComputedStyle(document.documentElement);
   const resolve = c => c.startsWith('var(') ? css.getPropertyValue(c.slice(4, -1)).trim() : c;
-  const series = STATUS_SERIES.map(s => ({ ...s, color: resolve(s.color) }));
+  // Seeder-count steps when the data has them (older or upstream data: the statuses, blended).
+  const series = (current.s1 !== undefined ? STEP_SERIES : STATUS_SERIES).map(s => ({ ...s, color: resolve(s.color) }));
   const tb = n => n.toLocaleString(undefined, { maximumFractionDigits: 0 }) + ' TB';
   const lastMs = new Date(current.scrape_time).getTime();
 
@@ -672,7 +685,8 @@ async function renderTrendCharts(current) {
 }
 
 const STATUS_COLS = 'dead::DOUBLE dead, lapsed::DOUBLE lapsed, critical::DOUBLE critical, endangered::DOUBLE endangered, ' +
-  'healthy::DOUBLE healthy, dead_tb, lapsed_tb, critical_tb, endangered_tb, healthy_tb';
+  'healthy::DOUBLE healthy, dead_tb, lapsed_tb, critical_tb, endangered_tb, healthy_tb, ' +
+  [1, 2, 3, 4, 5].map(k => `s${k}::DOUBLE s${k}, s${k}_tb`).join(', ');
 const HOURMS = 36e5;
 
 // Each view is a query against the finest tier that covers it: hourly for the

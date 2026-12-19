@@ -13,6 +13,7 @@ Tables (all times UTC):
   sixhourly         ts, tid, seeders_min/avg/max, leechers_avg, completed_max, zero_since   (90 days)
   daily             day, tid, (same as sixhourly)
   status_hourly     ts, total, scraped, dead..healthy, dead_tb..healthy_tb, total_tb,
+                    s1..s5, s1_tb..s5_tb (exactly 1..5 seeders),
                     scraped_at (when the hour's kept scrape, its latest, was taken)
   status_sixhourly  ts, (same, each the bucket's average of its hourly rows), samples
   status_daily      day, (same), samples
@@ -57,8 +58,11 @@ from pathlib import Path
 import duckdb
 
 STATUS = ["dead", "lapsed", "critical", "endangered", "healthy"]  # dead: incomplete, long term; lapsed: transient
-COUNT_COLS = ["total", "scraped"] + STATUS
-TB_COLS = [f"{s}_tb" for s in STATUS] + ["total_tb"]
+# Torrents with exactly 1..5 seeders (critical and endangered, finer), for the
+# chart's steps.
+SEEDS = [f"s{k}" for k in range(1, 6)]
+COUNT_COLS = ["total", "scraped"] + STATUS + SEEDS
+TB_COLS = [f"{s}_tb" for s in STATUS] + ["total_tb"] + [f"{s}_tb" for s in SEEDS]
 HOURLY_DAYS = 7
 SIXHOURLY_DAYS = 90
 
@@ -143,9 +147,26 @@ class Store:
                                 round(coalesce(sum(t.size_gb) filter (h.seeders = 0 and t.first_seeded <= h.ts), 0) / 1024, 1) lapsed_tb
                               from hourly h join torrents t using (tid) group by h.ts) x
                         where s.ts = x.ts""")
+        for t in ("status_hourly", "status_sixhourly", "status_daily"):
+            if "s1" not in self._columns(t):
+                for k in SEEDS:
+                    c.execute(f"alter table {t} add column {k} INTEGER")
+                    c.execute(f"alter table {t} add column {k}_tb DOUBLE")
+                if t == "status_hourly":  # from the stored hours (compact() redoes the coarser tiers)
+                    for (ts,) in c.execute("select distinct ts from hourly").fetchall():
+                        c.execute(f"update status_hourly set {', '.join(f'{k} = ?, {k}_tb = ?' for k in SEEDS)} where ts = ?",
+                                  self._seed_counts(ts) + [ts])
         if fill_lastseen:
             for (ts,) in c.execute("select distinct ts from hourly order by ts").fetchall():
                 self._add_lastseen(ts)
+
+    def _seed_counts(self, hour):
+        """[s1, s1_tb, …, s5, s5_tb] for one stored hour."""
+        row = self.con.execute(f"""select {', '.join(f"count(*) filter (h.seeders = {k}), "
+                                                  f"round(coalesce(sum(t.size_gb) filter (h.seeders = {k}), 0) / 1024, 1)"
+                                                  for k in range(1, 6))}
+            from hourly h join torrents t using (tid) where h.ts = ?""", [hour]).fetchone()
+        return list(row)
 
     def _add_lastseen(self, hour):
         """lastseen_hourly rows for one stored hour, from its per-torrent rows."""
@@ -222,6 +243,9 @@ class Store:
         stats["dead_tb"] = round(sum(sizes.get(b, 0) for b in long_term) / 1024, 1)
         stats["lapsed"] = n_zero - stats["dead"]
         stats["lapsed_tb"] = round(tb_zero - stats["dead_tb"], 1)
+        counts = self._seed_counts(hour)
+        for i, k in enumerate(SEEDS):
+            stats[k], stats[k + "_tb"] = counts[2 * i], counts[2 * i + 1]
         self.add_status(stats)
         self._add_lastseen(hour)
         zero_since = dict(c.execute("""select t.btih, h.zero_since from hourly h join torrents t using (tid)
