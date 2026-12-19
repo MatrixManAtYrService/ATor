@@ -486,6 +486,11 @@ async function parquetTrendSource(lastMs) {
       (select epoch_ms(min(day)::TIMESTAMP)::DOUBLE from ${T.daily}) as first_day,
       (select epoch_ms(min(ts))::DOUBLE from ${T.six}) as first_six,
       (select epoch_ms(min(ts))::DOUBLE from ${T.hourly}) as first_hour`);
+  // Per-torrent history can begin later than the status totals (which were
+  // seeded from older aggregate history), so per-torrent lookups use its own span.
+  const pt = Object.fromEntries((await db.query(`select tier, epoch_ms(first_ts)::DOUBLE f from ${pq('extent.parquet')}`))
+    .map(r => [r.tier, r.f]));
+  const ptFirst = Math.min(pt.hourly ?? Infinity, pt.sixhourly ?? Infinity, pt.daily ?? Infinity);
   // Hourly rows are stamped with their hour's start, but the latest one is the
   // current snapshot: plot it at the scrape time so the bands reach "now".
   const hourlyT = `case when ts = (select max(ts) from ${T.hourly}) then ${lastMs}::DOUBLE else epoch_ms(ts)::DOUBLE end`;
@@ -496,15 +501,18 @@ async function parquetTrendSource(lastMs) {
     // the nearest), from the finest tier holding it: { label, counts: Map(btih -> { s, l }) }.
     async statusAt(ms) {
       const t = pq('torrents.parquet');
+      // Before per-torrent history began, compare from its earliest sample, and say so.
+      const clamped = ms < ptFirst;
+      if (clamped) ms = ptFirst;
       let b, sql, label;
-      if (ms >= ext.first_hour - HOURMS) {
-        [b] = await db.query(`select epoch_ms(ts)::DOUBLE t from ${T.hourly}
+      if (ms >= pt.hourly - HOURMS) {
+        [b] = await db.query(`select epoch_ms(ts)::DOUBLE t from (select distinct ts from ${pq('hourly.parquet')})
                               order by (epoch_ms(ts) <= ${ms} and ${ms} < epoch_ms(ts) + ${HOURMS}) desc, abs(epoch_ms(ts) - ${ms}) limit 1`);
         sql = `select t.btih, x.seeders::DOUBLE s, x.leechers::DOUBLE l from ${pq('hourly.parquet')} x join ${t} t using (tid)
                where epoch_ms(x.ts) = ${b.t}`;
         label = new Date(b.t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-      } else if (ms >= ext.first_six) {
-        [b] = await db.query(`select epoch_ms(ts)::DOUBLE t, strftime(ts, '%Y-%m') m from ${T.six}
+      } else if (ms >= pt.sixhourly) {
+        [b] = await db.query(`select epoch_ms(ts)::DOUBLE t, strftime(ts, '%Y-%m') m from ${T.six} where ts >= to_timestamp(${pt.sixhourly / 1000})
                               order by (epoch_ms(ts) <= ${ms} and ${ms} < epoch_ms(ts) + ${6 * HOURMS}) desc,
                                        abs(epoch_ms(ts + interval 3 hour) - ${ms}) limit 1`);
         sql = `select t.btih, round(x.seeders_avg)::DOUBLE s, round(x.leechers_avg)::DOUBLE l from ${pq(`sixhourly/${b.m}.parquet`)} x
@@ -513,6 +521,7 @@ async function parquetTrendSource(lastMs) {
           new Date(b.t + 6 * HOURMS).toLocaleTimeString(undefined, { hour: 'numeric' }) + ' (average)';
       } else {
         [b] = await db.query(`select epoch_ms(day::TIMESTAMP)::DOUBLE t, year(day)::INTEGER y from ${T.daily}
+                              where day::TIMESTAMP >= to_timestamp(${pt.daily / 1000})::TIMESTAMP
                               order by (epoch_ms(day::TIMESTAMP) <= ${ms} and ${ms} < epoch_ms(day::TIMESTAMP) + ${24 * HOURMS}) desc,
                                        abs(epoch_ms(day::TIMESTAMP + interval 12 hour) - ${ms}) limit 1`);
         sql = `select t.btih, round(x.seeders_avg)::DOUBLE s, round(x.leechers_avg)::DOUBLE l from ${pq(`daily/${b.y}.parquet`)} x
@@ -520,6 +529,7 @@ async function parquetTrendSource(lastMs) {
         label = new Date(b.t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) + ' (average)';
       }
       const rows = await db.query(sql);
+      if (clamped) label += ' (earliest per-torrent data)';
       return { label, counts: new Map(rows.map(r => [r.btih, { s: r.s, l: r.l }])) };
     },
     // Seeders over time for a few torrents, from the finest tier covering
@@ -527,18 +537,19 @@ async function parquetTrendSource(lastMs) {
     async seriesFor(btihs, from, to, nowRows) {
       const ids = btihs.filter(b => /^[0-9a-f]{40}$/.test(b)).map(b => `'${b}'`).join(',');
       if (!ids) return { series: new Map(), bucket: 0 };
-      const len = to - from, tt = pq('torrents.parquet');
+      // Only the part of the range with per-torrent data decides the tier.
+      const eff = Math.max(from, ptFirst), len = to - eff, tt = pq('torrents.parquet');
       const files = names => `read_parquet([${names.map(n => `'${base}${n}?v=${lastMs}'`).join(', ')}])`;
       const ym = ms => new Date(ms).toISOString().slice(0, 7);
       let sql, bucket;
-      if (from >= ext.first_hour - HOURMS && len <= 8 * 864e5) {
+      if (eff >= pt.hourly - HOURMS && len <= 8 * 864e5) {
         bucket = HOURMS;
         sql = `select tt.btih, ${hourlyT} t, x.seeders::DOUBLE v from ${pq('hourly.parquet')} x join ${tt} tt using (tid)
                where tt.btih in (${ids})`;
-      } else if (from >= ext.first_six && len <= 120 * 864e5) {
+      } else if (eff >= pt.sixhourly - 6 * HOURMS && len <= 120 * 864e5) {
         bucket = 6 * HOURMS;
         const months = [];
-        for (let d = new Date(ym(Math.max(from - bucket, ext.first_six)) + '-01T00:00Z'); d.getTime() <= Math.min(to, lastMs); d.setUTCMonth(d.getUTCMonth() + 1))
+        for (let d = new Date(ym(Math.max(from - bucket, pt.sixhourly)) + '-01T00:00Z'); d.getTime() <= Math.min(to, lastMs); d.setUTCMonth(d.getUTCMonth() + 1))
           months.push(`sixhourly/${ym(d.getTime())}.parquet`);
         sql = `select tt.btih, epoch_ms(x.ts + interval 3 hour)::DOUBLE t, x.seeders_avg::DOUBLE v
                from ${files(months)} x join ${tt} tt using (tid)
@@ -546,7 +557,7 @@ async function parquetTrendSource(lastMs) {
       } else {
         bucket = 24 * HOURMS;
         const years = [];
-        for (let y = new Date(Math.max(from - bucket, ext.first_day)).getUTCFullYear(); y <= new Date(Math.min(to, lastMs)).getUTCFullYear(); y++)
+        for (let y = new Date(Math.max(from - bucket, pt.daily)).getUTCFullYear(); y <= new Date(Math.min(to, lastMs)).getUTCFullYear(); y++)
           years.push(`daily/${y}.parquet`);
         sql = `select tt.btih, epoch_ms(x.day::TIMESTAMP + interval 12 hour)::DOUBLE t, x.seeders_avg::DOUBLE v
                from ${files(years)} x join ${tt} tt using (tid)

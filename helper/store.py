@@ -21,6 +21,9 @@ exist, so the current one is a running average; once its hourly rows are
 pruned it is frozen.
 
 Exported layout (paths relative to the bucket root):
+  extent.parquet (tier, first_ts, last_ts: what the per-torrent tables cover, which
+  can start later than the status tables when those were seeded from older
+  aggregate history),
   torrents.parquet, hourly.parquet,
   status_hourly.parquet, status_sixhourly.parquet, status_daily.parquet,
   sixhourly/<yyyy-mm>.parquet, daily/<year>.parquet
@@ -171,6 +174,9 @@ class Store:
             tmp.replace(out / rel)
             written.append(rel)
 
+        copy("""select 'hourly' tier, min(ts) first_ts, max(ts) last_ts from hourly
+                union all select 'sixhourly', min(ts), max(ts) from sixhourly
+                union all select 'daily', min(day)::TIMESTAMP, max(day)::TIMESTAMP from daily""", "extent.parquet")
         copy("select * from torrents order by tid", "torrents.parquet")
         copy("select * from hourly order by tid, ts", "hourly.parquet")
         copy("select * from status_hourly order by ts", "status_hourly.parquet")
