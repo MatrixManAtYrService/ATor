@@ -354,8 +354,8 @@ function trendStatus(msg, failed) {
 let trendHashListener = null;
 let chartMetric = 'torrents';  // 'torrents' | 'tb' (metric=tb in the URL)
 // The top section's view: 'status' | 'lastseen' (chart=lastseen); a log y axis
-// (log=1); By Last Seen's cutoff day, 'YYYY-MM-DD' (cutoff=…; null: the
-// beginning of history, which puts only never-seeded torrents before it).
+// (log=1); Missing by Last Seen's threshold day, 'YYYY-MM-DD' (cutoff=…; null:
+// the view's first day).
 let chartView = 'status', chartLog = false, chartCutoff = null;
 window.setChartView = () => {};  // replaced once the charts are up
 function chartStateFromUrl() {
@@ -365,7 +365,6 @@ function chartStateFromUrl() {
   chartLog = q.get('log') === '1';
   chartCutoff = /^\d{4}-\d{2}-\d{2}$/.test(q.get('cutoff') || '') ? q.get('cutoff') : null;
 }
-const LASTSEEN_SEEDED_COLOR = '#6e7781';  // neutral: the incomplete bands are what this view is about
 let trendZoom = null;  // { to(fromMs, toMs), out() } once the trend charts are up
 async function renderTrendCharts(current) {
   const css = getComputedStyle(document.documentElement);
@@ -465,10 +464,9 @@ async function renderTrendCharts(current) {
     try {
       rows = await source.rows(view.from, view.to);
       if (chartView === 'lastseen') {
-        const ls = new Map((await source.lastseenRows(view.from, view.to, chartCutoff)).map(r => [r.t, r]));
-        const none = { ls_before: 0, ls_since: 0, ls_before_tb: 0, ls_since_tb: 0 };
-        rows = rows.map(r => ({ ...r, ...none, ...ls.get(r.t),
-          seeded: r.critical + r.endangered + r.healthy, seeded_tb: r.critical_tb + r.endangered_tb + r.healthy_tb }));
+        const byT = new Map(rows.map(r => [r.t, []]));
+        for (const r of await source.lastseenRows(view.from, view.to)) byT.get(r.t)?.push(r);
+        rows = rows.map(r => ({ t: r.t, span: r.span, lastseen: byT.get(r.t) }));
       }
     } catch (e) {
       console.error('trend charts', e);
@@ -476,6 +474,7 @@ async function renderTrendCharts(current) {
     }
     if (mine !== ticket) return;  // a later click won
     shownRows = rows; shownView = view;
+    buildThresholdSlider(view);
     paint();
   }
 
@@ -488,11 +487,12 @@ async function renderTrendCharts(current) {
       b.setAttribute('aria-selected', String(chartView === v));
       if (v === 'lastseen') {
         b.disabled = !lastseenOk;
-        b.title = lastseenOk ? 'Incomplete torrents by when they were last seen with a seeder'
+        b.title = lastseenOk ? 'Incomplete (missing) torrents by when they were last seen with a seeder'
           : 'Needs the history store, which this data source does not have';
       }
     }
     document.getElementById('hourly-report').hidden = chartView !== 'status';
+    document.getElementById('lastseen-slider').hidden = chartView !== 'lastseen';
   }
   window.setChartView = v => {
     if (v === chartView) return;
@@ -505,8 +505,44 @@ async function renderTrendCharts(current) {
   // close, so both at once mostly repeat each other), By Last Seen's cutoff, and
   // the log scale.
   let shownRows = null, shownView = null;
-  const dayStr = ms => new Date(ms).toISOString().slice(0, 10);
-  const firstDay = dayStr(firstMs), lastDay = dayStr(lastMs);
+  // Missing by Last Seen's threshold: a day (UTC) within the view, from the
+  // slider under the chart (cutoff=YYYY-MM-DD in the URL; default: the view's
+  // first day). The breakdown is by day, so the slider steps by days.
+  const DAY = 864e5;
+  const dayIso = ms => new Date(ms).toISOString().slice(0, 10);
+  const viewDays = view => [Math.floor(Math.max(view.from, firstMs) / DAY), Math.floor(Math.min(view.to, lastMs) / DAY)];
+  function thresholdMs(view) {
+    const [lo, hi] = viewDays(view);
+    const d = chartCutoff ? Math.floor(Date.parse(chartCutoff + 'T00:00Z') / DAY) : lo;
+    return Math.min(hi, Math.max(lo, d)) * DAY;
+  }
+  let paintQueued = false;
+  function buildThresholdSlider(view) {
+    const box = document.getElementById('lastseen-slider');
+    box.textContent = '';
+    if (chartView !== 'lastseen') return;
+    const [lo, hi] = viewDays(view);
+    const lab = document.createElement('label');
+    lab.className = 'threshold';
+    lab.append('Threshold');
+    const range = document.createElement('input');
+    range.type = 'range'; range.min = lo; range.max = hi; range.step = 1;
+    range.value = thresholdMs(view) / DAY;
+    range.disabled = hi <= lo;
+    range.setAttribute('aria-label', 'Threshold day');
+    const out = document.createElement('output');
+    out.textContent = dayIso(thresholdMs(view));
+    const edge = ms => { const e = document.createElement('span'); e.className = 'threshold-edge'; e.textContent = dayIso(ms); return e; };
+    range.addEventListener('input', () => {
+      chartCutoff = dayIso(range.value * DAY);
+      out.textContent = chartCutoff;
+      if (!paintQueued) { paintQueued = true; requestAnimationFrame(() => { paintQueued = false; paint(); }); }
+    });
+    range.addEventListener('change', () => setUrlParams({ cutoff: chartCutoff }));
+    lab.append(out, edge(lo * DAY), range, edge(hi * DAY));
+    box.appendChild(lab);
+  }
+
   function paint() {
     const rows = shownRows, view = shownView;
     if (!rows) return;
@@ -526,25 +562,6 @@ async function renderTrendCharts(current) {
     }
     head.appendChild(toggle);
     const lastseen = chartView === 'lastseen';
-    if (lastseen) {
-      const lab = document.createElement('label');
-      lab.className = 'chart-opt';
-      lab.title = 'Incomplete torrents not seen with a seeder on or after this day (UTC) count as long gone; ' +
-        'the first day of history leaves only those never seen with one';
-      lab.append('Not seen seeded since ');
-      const inp = document.createElement('input');
-      inp.type = 'date'; inp.min = firstDay; inp.max = lastDay;
-      inp.value = chartCutoff && chartCutoff > firstDay ? chartCutoff : firstDay;
-      inp.addEventListener('change', () => {
-        const v = inp.value && inp.value > firstDay ? (inp.value > lastDay ? lastDay : inp.value) : null;
-        if (v === chartCutoff) return;
-        chartCutoff = v;
-        setUrlParams({ cutoff: v });
-        show();
-      });
-      lab.appendChild(inp);
-      head.appendChild(lab);
-    }
     const logLab = document.createElement('label');
     logLab.className = 'chart-opt';
     const logBox = document.createElement('input');
@@ -553,22 +570,26 @@ async function renderTrendCharts(current) {
     logLab.append(logBox, ' Log scale');
     head.appendChild(logLab);
 
-    let chartSeries = series, latest;
+    let chartSeries = series, latest, data = rows;
     if (lastseen) {
-      const cut = chartCutoff && chartCutoff > firstDay
-        ? new Date(chartCutoff + 'T00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
-        : null;
+      // Seeded torrents left out; incomplete ones split at the threshold day.
+      const T = thresholdMs(view), first = dayIso(firstMs), thr = dayIso(T);
       chartSeries = [
-        { key: 'ls_before', color: resolve('var(--st-dead)'), divider: false,
-          label: cut ? 'Incomplete, not seen seeded since ' + cut : 'Incomplete, never seen seeded',
-          info: cut ? '0 seeders, and not seen with a seeder on or after ' + cut + ' (including never)'
-            : '0 seeders, and never seen with a seeder since history began' },
-        { key: 'ls_since', color: resolve('var(--st-lapsed)'),
-          label: cut ? 'Incomplete, seen seeded since ' + cut : 'Incomplete, seen seeded before',
-          info: cut ? '0 seeders now, but seen with a seeder on or after ' + cut
-            : '0 seeders now, but seen with at least one seeder before' },
-        { key: 'seeded', label: 'Seeded', color: LASTSEEN_SEEDED_COLOR, info: 'At least one seeder' },
+        { key: 'never', color: resolve('var(--st-dead)'), divider: false, label: 'Not seeded since ' + first,
+          info: '0 seeders, and never seen with a seeder since history began (' + first + ')' },
+        { key: 'before', color: resolve('var(--st-gone)'), divider: false, label: 'Not seeded since ' + thr,
+          info: '0 seeders; last seen with a seeder before ' + thr },
+        { key: 'after', color: resolve('var(--st-lapsed)'), label: 'Last seeded more recently than ' + thr,
+          info: '0 seeders; last seen with a seeder on or after ' + thr },
       ];
+      data = rows.map(r => {
+        const v = { t: r.t, span: r.span, never: 0, before: 0, after: 0, never_tb: 0, before_tb: 0, after_tb: 0 };
+        for (const x of r.lastseen) {
+          const key = x.since == null ? 'never' : x.since < T ? 'before' : 'after';
+          v[key] += x.n; v[key + '_tb'] += x.tb;
+        }
+        return v;
+      });
     }
     const pick = r => Object.fromEntries(chartSeries.map(s => [s.key, r[k(s.key)]]));
     if (!lastseen) latest = pick(current);  // By Last Seen: its last point is the latest scrape
@@ -576,7 +597,7 @@ async function renderTrendCharts(current) {
       series: chartSeries, domain: [view.from, view.to], title: head, bandLabels: false, log: chartLog,
       ...(tbMode ? { fmt: tb } : {}),
       latest,
-      points: rows.map(r => ({ t: new Date(r.t), span: r.span, v: pick(r) })),
+      points: data.map(r => ({ t: new Date(r.t), span: r.span, v: pick(r) })),
       onBrush: (from, to) => { stack.push({ label: 'custom', custom: true, from, to }); show(); setTab('transitions'); },
       onReset: zoomOut,
     });
@@ -735,18 +756,14 @@ async function parquetTrendSource(lastMs) {
     },
     // Status counts for a view: [{ t, span, dead, lapsed, …, dead_tb, … }].
     rows(from, to) { return tierRows(from, to, T, STATUS_COLS); },
-    // Incomplete torrents by when they were last seen with a seeder, split at
-    // cutoffDay ('YYYY-MM-DD'; null: the beginning of history) into
-    // ls_before (not seen seeded since; includes never) and ls_since, plus _tb.
-    lastseenRows(from, to, cutoffDay) {
-      const c = `DATE '${/^\d{4}-\d{2}-\d{2}$/.test(cutoffDay || '') ? cutoffDay : '1970-01-01'}'`;
-      const before = `since is null or since < ${c}`, after = `since >= ${c}`;
-      const agg = (file, key) => `(select ${key}, sum(n) filter (where ${before}) b, sum(n) filter (where ${after}) a,
-        sum(tb) filter (where ${before}) b_tb, sum(tb) filter (where ${after}) a_tb from ${pq(file)} group by 1)`;
-      const L = { hourly: agg('lastseen_hourly.parquet', 'ts'), six: agg('lastseen_sixhourly.parquet', 'ts'),
-                  daily: agg('lastseen_daily.parquet', 'day') };
-      return tierRows(from, to, L, 'coalesce(b, 0)::DOUBLE ls_before, coalesce(a, 0)::DOUBLE ls_since, ' +
-        'coalesce(b_tb, 0)::DOUBLE ls_before_tb, coalesce(a_tb, 0)::DOUBLE ls_since_tb');
+    // Incomplete torrents by the day they were last seen with a seeder:
+    // [{ t, span, since (that day's start in ms; null: never), n, tb }], from
+    // the same tier and at the same t as rows(), so any threshold can be applied
+    // without another query.
+    lastseenRows(from, to) {
+      const L = { hourly: pq('lastseen_hourly.parquet'), six: pq('lastseen_sixhourly.parquet'),
+                  daily: pq('lastseen_daily.parquet') };
+      return tierRows(from, to, L, 'epoch_ms(since::TIMESTAMP)::DOUBLE since, n::DOUBLE n, tb::DOUBLE tb');
     },
   };
 }
