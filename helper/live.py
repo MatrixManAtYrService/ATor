@@ -10,6 +10,7 @@ Each cycle runs the same two upstream scripts the GitHub Action runs
 Then it uploads to the bucket:
   swarm_triage.json   gzip-encoded; the dashboard reads it
   history.jsonl       one stats line per cycle; the trends page reads it
+  index.html          a front page listing the files (helper/indexpage.py)
   *.parquet           the history store (helper/store.py): hourly for a week,
                       daily before that, per torrent and per status; the
                       dashboard's charts query these with DuckDB-WASM
@@ -30,11 +31,14 @@ import subprocess
 import sys
 import time
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 import boto3
+import duckdb
 from botocore.config import Config
 
+import indexpage
 from store import Store, md5
 
 REPO = Path(__file__).resolve().parent.parent
@@ -116,21 +120,27 @@ def cycle(s3, bucket):
     snap["stats"] = stats
     raw = json.dumps(snap).encode()
 
+    snap_gz = gzip.compress(raw, 6)
     s3.put_object(
-        Bucket=bucket, Key="swarm_triage.json", Body=gzip.compress(raw, 6),
+        Bucket=bucket, Key="swarm_triage.json", Body=snap_gz,
         ContentType="application/json", ContentEncoding="gzip",
         CacheControl="public, max-age=60",
     )
 
     with HISTORY.open("a") as f:
         f.write(json.dumps(stats) + "\n")
+    hist_gz = gzip.compress(HISTORY.read_bytes(), 6)
     s3.put_object(
-        Bucket=bucket, Key="history.jsonl", Body=gzip.compress(HISTORY.read_bytes(), 6),
+        Bucket=bucket, Key="history.jsonl", Body=hist_gz,
         ContentType="application/x-ndjson", ContentEncoding="gzip",
         CacheControl="public, max-age=60",
     )
 
-    publish_parquet(s3, bucket, written)
+    sent = publish_parquet(s3, bucket, written)
+    try:
+        publish_index(s3, bucket, stats, sent, {"swarm_triage.json": len(snap_gz), "history.jsonl": len(hist_gz)})
+    except Exception as e:  # the page is a convenience; never fail a cycle over it
+        log(f"index.html not published: {e}")
 
     took = time.time() - started
     log(f"published {stats['scrape_time']}: {stats['dead']} incomplete long term, "
@@ -140,15 +150,21 @@ def cycle(s3, bucket):
 
 
 def publish_parquet(s3, bucket, written):
+    """Upload the Parquet files that changed; returns {path: {"md5", "at"}} for
+    every file now in the bucket (at: when it was last uploaded, UTC ISO)."""
     sent = json.loads(UPLOADED.read_text()) if UPLOADED.exists() else {}
+    for rel, v in list(sent.items()):  # older state files kept only the md5
+        if isinstance(v, str):
+            mtime = (EXPORT / rel).stat().st_mtime if (EXPORT / rel).exists() else time.time()
+            sent[rel] = {"md5": v, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(mtime))}
     changed = 0
     for rel in written:
         digest = md5(EXPORT / rel)
-        if sent.get(rel) == digest:
+        if sent.get(rel, {}).get("md5") == digest:
             continue
         s3.upload_file(str(EXPORT / rel), bucket, rel, ExtraArgs={
             "ContentType": "application/vnd.apache.parquet", "CacheControl": "public, max-age=60"})
-        sent[rel] = digest
+        sent[rel] = {"md5": digest, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
         changed += 1
     removed = [rel for rel in sent if not (EXPORT / rel).exists()]  # aged out of retention
     for rel in removed:
@@ -157,6 +173,24 @@ def publish_parquet(s3, bucket, written):
     UPLOADED.write_text(json.dumps(sent))
     log(f"parquet: {changed} of {len(written)} files changed and uploaded"
         + (f", {len(removed)} removed" if removed else ""))
+    return sent
+
+
+def publish_index(s3, bucket, stats, sent, json_sizes):
+    """The bucket's front page: every file, what it holds and when it changed."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    files = [{"path": p, "size": n, "updated": now} for p, n in json_sizes.items()]
+    files += [{"path": rel, "size": (EXPORT / rel).stat().st_size,
+               "updated": datetime.strptime(v["at"], "%Y-%m-%dT%H:%M:%SZ")}
+              for rel, v in sent.items() if (EXPORT / rel).exists()]
+    con = duckdb.connect()
+    try:
+        schemas = indexpage.describe_parquet(con, {rel: EXPORT / rel for rel in sent if (EXPORT / rel).exists()})
+    finally:
+        con.close()
+    page = indexpage.render(files, schemas, stats, now)
+    s3.put_object(Bucket=bucket, Key="index.html", Body=page.encode(),
+                  ContentType="text/html; charset=utf-8", CacheControl="public, max-age=60")
 
 
 def write_status(**kw):

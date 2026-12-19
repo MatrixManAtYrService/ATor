@@ -30,6 +30,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "helper"))
+import indexpage  # noqa: E402
 from store import HOURLY_DAYS, SIXHOURLY_DAYS, Store  # noqa: E402
 
 SOURCES = ["libgen_rs_non_fic", "libgen_rs_fic", "libgen_li_fic", "zlib", "ia", "duxiu",
@@ -236,7 +237,7 @@ class Handler(SimpleHTTPRequestHandler):
     def _body(self):
         path = self.path.split("?")[0]
         if path in self.generated:
-            return self.generated[path], "application/json"
+            return self.generated[path], "text/html; charset=utf-8" if path.endswith(".html") else "application/json"
         if path in self.files:
             return self.files[path].read_bytes(), "application/vnd.apache.parquet"
         return None, None
@@ -295,6 +296,12 @@ def main():
     written = store.export(out, all_years=True)
     snap = snapshot(store)
     Handler.generated = {"/swarm_triage.json": json.dumps(snap).encode(), "/history.jsonl": history_lines(store)}
+    # The bucket's front page, as the seedbox would write it (here at /data.html, since / is the browser).
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    listing = [{"path": p[1:], "size": len(b), "updated": now} for p, b in Handler.generated.items()]
+    listing += [{"path": rel, "size": (out / rel).stat().st_size, "updated": now} for rel in written]
+    schemas = indexpage.describe_parquet(store.con, {rel: out / rel for rel in written})
+    Handler.generated["/data.html"] = indexpage.render(listing, schemas, snap["stats"], now).encode()
     Handler.files = {"/" + rel: out / rel for rel in written}
     s = snap["stats"]
     sizes = ", ".join(f"{rel} {(out / rel).stat().st_size / 1e6:.1f} MB" for rel in written)
