@@ -20,16 +20,7 @@ async function init() {
     document.getElementById('h-total').textContent = s.total.toLocaleString();
     document.getElementById('h-time').textContent = timeAgo(d.stats.scrape_time);
     showAsOf(d.stats.scrape_time, d.source);
-    document.getElementById('s-total').textContent = s.total.toLocaleString();
-    document.getElementById('s-dead').textContent = s.dead.toLocaleString();
-    document.getElementById('s-critical').textContent = s.critical.toLocaleString();
-    document.getElementById('s-endangered').textContent = s.endangered.toLocaleString();
-    document.getElementById('s-healthy').textContent = s.healthy.toLocaleString();
-    document.getElementById('s-dead-tb').textContent = s.dead_tb;
-    document.getElementById('s-crit-tb').textContent = s.critical_tb;
-    document.getElementById('s-total-tb').textContent = s.total_tb;
-    document.getElementById('s-endang-tb').textContent = s.endangered_tb;
-    document.getElementById('s-healthy-tb').textContent = s.healthy_tb;
+    renderTrendCharts(s);
 
     const sources = [...new Set(allRows.map(r => r.source))].sort();
     const sel = document.getElementById('f-source');
@@ -327,3 +318,38 @@ document.querySelector('.table-wrap').addEventListener('scroll', function () {
 });
 
 init();
+
+/* Trend charts in the header (replace the old count/TB badges). Bottom of the
+   stack is the worst state, so "dead" reads straight off the axis. */
+const STATUS_SERIES = [
+  { key: 'dead', label: 'Dead', color: 'var(--st-dead)' },
+  { key: 'critical', label: 'Critical', color: 'var(--st-critical)' },
+  { key: 'endangered', label: 'Endangered', color: 'var(--st-endangered)' },
+  { key: 'healthy', label: 'Healthy', color: 'var(--st-healthy)' },
+];
+
+async function renderTrendCharts(current) {
+  const css = getComputedStyle(document.documentElement);
+  const resolve = c => c.startsWith('var(') ? css.getPropertyValue(c.slice(4, -1)).trim() : c;
+  const series = STATUS_SERIES.map(s => ({ ...s, color: resolve(s.color) }));
+  let rows = [];
+  try {
+    const h = await loadHistoryText();
+    rows = h.text.split('\n').filter(l => l.trim()).map(l => JSON.parse(l));
+  } catch (e) { /* no history: draw from the current snapshot alone */ }
+  // The table's snapshot is the source of truth for "now".
+  if (!rows.length || rows[rows.length - 1].scrape_time < current.scrape_time) rows.push(current);
+  const pts = (pick) => rows.map(r => ({ t: new Date(r.scrape_time), v: pick(r) }));
+  stackedArea(document.getElementById('chart-torrents'), {
+    title: 'Torrents by status',
+    series,
+    points: pts(r => ({ dead: r.dead, critical: r.critical, endangered: r.endangered, healthy: r.healthy })),
+  });
+  const tb = n => n.toLocaleString(undefined, { maximumFractionDigits: 0 }) + ' TB';
+  stackedArea(document.getElementById('chart-tb'), {
+    title: 'Data by status (TB)',
+    series,
+    fmt: tb,
+    points: pts(r => ({ dead: r.dead_tb, critical: r.critical_tb, endangered: r.endangered_tb, healthy: r.healthy_tb })),
+  });
+}

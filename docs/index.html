@@ -9,6 +9,7 @@
 </head>
 <body>
 <script src="js/shared.js"></script>
+<script src="js/stackchart.js"></script>
 <script>injectNav('dashboard');</script>
 
 <div class="container">
@@ -19,26 +20,8 @@
       <div class="scrape-time">Last Scrape: <span id="h-time">loading&hellip;</span> ago &middot; <span id="h-total">&mdash;</span> torrents</div>
     </div>
     <div class="stats-wrap">
-      <div class="stats-section stats-torrents">
-        <div class="stats-label">Torrents</div>
-        <div class="stats-grid">
-          <div class="stat-card"><div class="num" id="s-total">&mdash;</div><div class="lbl">Total</div></div>
-          <div class="stat-card dead"><div class="num" id="s-dead">&mdash;</div><div class="lbl">Dead</div></div>
-          <div class="stat-card critical"><div class="num" id="s-critical">&mdash;</div><div class="lbl">Critical</div></div>
-          <div class="stat-card endangered"><div class="num" id="s-endangered">&mdash;</div><div class="lbl">Endangered</div></div>
-          <div class="stat-card healthy"><div class="num" id="s-healthy">&mdash;</div><div class="lbl">Healthy</div></div>
-        </div>
-      </div>
-      <div class="stats-section stats-terabytes">
-        <div class="stats-label">Terabytes</div>
-        <div class="stats-grid">
-          <div class="stat-card"><div class="num" id="s-total-tb">&mdash;</div><div class="lbl">Total</div></div>
-          <div class="stat-card dead"><div class="num" id="s-dead-tb">&mdash;</div><div class="lbl">Dead</div></div>
-          <div class="stat-card critical"><div class="num" id="s-crit-tb">&mdash;</div><div class="lbl">Critical</div></div>
-          <div class="stat-card endangered"><div class="num" id="s-endang-tb">&mdash;</div><div class="lbl">Endangered</div></div>
-          <div class="stat-card healthy"><div class="num" id="s-healthy-tb">&mdash;</div><div class="lbl">Healthy</div></div>
-        </div>
-      </div>
+      <div class="trend-chart" id="chart-torrents"><div class="sa-empty">Loading trend&hellip;</div></div>
+      <div class="trend-chart" id="chart-tb"><div class="sa-empty">Loading trend&hellip;</div></div>
     </div>
     <div class="help-box">
       <h3>How to help save the archive</h3>
