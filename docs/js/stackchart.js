@@ -2,7 +2,8 @@
  *
  * stackedArea(el, {
  *   title,                      // shown above the chart, names what is stacked
- *   series: [{ key, label, color }],   // bottom of the stack first
+ *   series: [{ key, label, color, divider }],   // bottom of the stack first; divider: false
+ *                               // drops the line between this band and the one above
  *   points: [{ t: Date, v: { key: number }, span? }],   // any spacing; x is real time;
  *                               // span (ms): the point summarizes a bucket that long, centred on t
  *   domain: [fromMs, toMs],     // x range (default: the points' extent); points outside are clipped
@@ -17,7 +18,7 @@
  *   fmt: n => string,           // value formatter for legend, tooltip, table (default: full number)
  *   axisFmt: n => string,       // y-axis tick formatter (default: compact, 12K)
  *
- * Bands are separated by a 2px surface-colored gap; labels inside a band only
+ * Bands are separated by a 2px surface-colored line (unless a series opts out); labels inside a band only
  * when they fit; hover anywhere in the plot for a crosshair readout of every
  * band at the nearest sample; drag to select a time range, double-click to
  * step back out; "Table" toggles a table of the same numbers.
@@ -208,19 +209,24 @@
       if (dp[0] !== points[0]) dp.unshift(points[0]);
       const stacks = dp.map(stackOf);
 
-      // Bands, bottom first; then a 2px surface line on each band's top edge as the gap.
+      // Bands, bottom first; then a 2px surface line on each band's top edge, where wanted.
       // Clipped to the plot, so points just outside the domain carry the bands to its edges.
       const clipId = 'sa-clip-' + (++clipSeq);
       svg('rect', { x: M.left, y: 0, width: iw, height: M.top + ih },
         svg('clipPath', { id: clipId }, svg('defs', {}, svgEl)));
       const bands = svg('g', { 'clip-path': `url(#${clipId})` }, svgEl);
       const xs = dp.map(p => x(p.t.getTime()));
-      series.forEach((s, i) => {
+      // Each band is painted from its top edge down to the baseline, top band
+      // first, so each lower band covers the one above. Abutting shapes would
+      // leave an anti-aliased seam of background between them.
+      const base = `${xs[xs.length - 1]},${y(0)} ${xs[0]},${y(0)}`;
+      series.slice().reverse().forEach(s => {
+        const i = series.indexOf(s);
         const top = xs.map((xx, j) => `${xx},${y(stacks[j][i][1])}`);
-        const bot = xs.map((xx, j) => `${xx},${y(stacks[j][i][0])}`).reverse();
-        svg('polygon', { points: top.concat(bot).join(' '), fill: s.color }, bands);
+        svg('polygon', { points: top.join(' ') + ' ' + base, fill: s.color }, bands);
       });
       series.slice(0, -1).forEach((s, i) => {
+        if (s.divider === false) return;
         svg('polyline', { points: xs.map((xx, j) => `${xx},${y(stacks[j][i][1])}`).join(' '),
           fill: 'none', stroke: SURFACE, 'stroke-width': 2, 'stroke-linejoin': 'round' }, bands);
       });

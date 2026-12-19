@@ -415,10 +415,12 @@ init();
 
 /* Trend charts in the header (replace the old count/TB badges). Bottom of the
    stack is the worst state, so "dead" reads straight off the axis. */
+// Only dead vs. alive is a real boundary; the other thresholds are conventions,
+// so only Dead gets a dividing line above it.
 const STATUS_SERIES = [
   { key: 'dead', label: 'Dead', color: 'var(--st-dead)' },
-  { key: 'critical', label: 'Critical', color: 'var(--st-critical)' },
-  { key: 'endangered', label: 'Endangered', color: 'var(--st-endangered)' },
+  { key: 'critical', label: 'Critical', color: 'var(--st-critical)', divider: false },
+  { key: 'endangered', label: 'Endangered', color: 'var(--st-endangered)', divider: false },
   { key: 'healthy', label: 'Healthy', color: 'var(--st-healthy)' },
 ];
 
