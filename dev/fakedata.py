@@ -45,12 +45,13 @@ def u(*keys):
 
 
 # A torrent's seeder level at progress p (0 = start of history, 1 = now):
-# a starting state, a long-run gain (volunteers arriving) or loss, plus noise.
-LEVEL = f"""greatest(0, round(
+# a starting state, a long-run gain (volunteers arriving) or loss, plus noise;
+# 0 from p = stop on, for torrents that stop (null: never).
+LEVEL = f"""case when stop is not null and p >= stop then 0 else greatest(0, round(
     s0 + gain * p
     + case when {{cycle}} and s0 + gain * p >= 3 then 1.0 * sin(2 * pi() * (hour(t) + 3 * {u('tid', "'ph'")}) / 24) else 0 end
     + case when {u('tid', 'epoch(t)')} < 0.25 and s0 + gain * p > 0.5 then ({u('tid', 'epoch(t)', "'n'")} * 3)::INT - 1 else 0 end
-))::INTEGER"""
+))::INTEGER end"""
 
 
 def build(store, days, total):
@@ -64,12 +65,19 @@ def build(store, days, total):
           case when a < 0.28 then 0 when a < 0.42 then 1 + (b * 3)::INT
                when a < 0.72 then 1 + (b * 2)::INT
                when a < 0.96 then 3 + (b * 3)::INT else 6 + (b * 40)::INT end as s0,
-          -- 0.28-0.42 fade out: seeded at first, at 0 from somewhere in the
-          -- year on (incomplete, transient); the rest as before
-          case when a >= 0.28 and a < 0.42 then -(1 + (b * 3)::INT) / (0.1 + 0.85 * d)
-               when d < 0.12 then -(d * 40) else pow(g, 3) * 12 end as gain
+          -- 0.28-0.42 go missing (incomplete, transient), seeded until then:
+          -- 0.35-0.42 fade out somewhere in the year; 0.28-0.35 stop suddenly,
+          -- recently, a third each in the last 30 hours, the 9 days before and
+          -- the month before that, so the page's finer cohorts have torrents
+          case when a >= 0.35 and a < 0.42 then -(1 + (b * 3)::INT) / (0.1 + 0.85 * d)
+               when a >= 0.28 and a < 0.35 then 0
+               when d < 0.12 then -(d * 40) else pow(g, 3) * 12 end as gain,
+          case when a >= 0.28 and a < 0.35 then 1 - 3600 * (case when r1 < 1 / 3 then r2 * 30
+               when r1 < 2 / 3 then 30 + r2 * 216 else 246 + r2 * 720 end) / {(now - start).total_seconds()}
+          end as stop
         from (select range + 1 as tid from range({total})),
-        lateral (select {u('tid', "'a'")} a, {u('tid', "'b'")} b, {u('tid', "'g'")} g, {u('tid', "'d'")} d)""")
+        lateral (select {u('tid', "'a'")} a, {u('tid', "'b'")} b, {u('tid', "'g'")} g, {u('tid', "'d'")} d,
+                        {u('tid', "'r1'")} r1, {u('tid', "'r2'")} r2)""")
     c.execute(f"""insert into torrents (tid, btih, name, source, grp, size_gb, is_metadata)
         select tid, substr(sha256('fake-' || tid), 1, 40),
           'fake_' || list_element(?, (hash(tid, 'src') % {len(SOURCES)})::INT + 1) || '_' || lpad(tid::VARCHAR, 5, '0') || '.torrent',
