@@ -31,7 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "helper"))
 import indexpage  # noqa: E402
-from store import HOURLY_DAYS, SIXHOURLY_DAYS, Store  # noqa: E402
+from store import HOURLY_DAYS, SIXHOURLY_DAYS, Store, lastseen_since  # noqa: E402
 
 SOURCES = ["libgen_rs_non_fic", "libgen_rs_fic", "libgen_li_fic", "zlib", "ia", "duxiu",
            "upload", "aa_magazines", "scihub", "nexusstc", "worldcat", "hathitrust"]
@@ -164,7 +164,7 @@ def build(store, days, total):
     def lastseen(table, time_col, seeders, src):
         c.execute(f"""insert into {table}
             select x.{time_col}, case when t.first_seeded is null or t.first_seeded > x.{time_col}::TIMESTAMP then null
-                                      else x.zero_since::DATE end, count(*), round(sum(t.size_gb) / 1024, 2)
+                                      else {lastseen_since('x.' + time_col, 'x.zero_since')} end, count(*), round(sum(t.size_gb) / 1024, 2)
             from {src} x join torrents t using (tid) where {seeders} = 0 group by all""")
     lastseen("lastseen_hourly", "ts", "x.seeders", "hourly")
     lastseen("lastseen_sixhourly", "ts", "round(x.seeders_avg)", "sixhourly")

@@ -401,41 +401,64 @@ function chartStateFromUrl() {
 }
 
 /* Cohorts (By Last Seen): each missing torrent by when (UTC) it was last seen
-   with a seeder, i.e. when its run at 0 seeders began: by week for about the
-   last month ('w' + the week's Monday, 'wYYYY-MM-DD': the latest scrape's week
-   and the 4 before it), by month before that ('YYYY-MM'; the month the weeks
-   start in counts only its days before them); 'never' if it has never been
-   seen with one; 'seeded' for everything else (seeded now, or not scraped).
-   The cohorts run from history's first to the latest, and each keeps its color
-   whatever the view. */
-const WEEKS = 5;
-let cohortMonths = [];  // every cohort key, oldest first (months, then weeks)
-let weeksFrom = 0;      // the first weekly cohort's Monday (ms)
+   with a seeder, i.e. when its run at 0 seeders began. Finer the more recent,
+   back from the latest scrape:
+     6-hour chunks  the latest 4, back to that day's midnight   'hYYYY-MM-DDTHH'
+     days           the 7 before those, back to their Monday    'dYYYY-MM-DD'
+     weeks          the 4 before those (Monday to Sunday)       'wYYYY-MM-DD'
+     months         everything before ('YYYY-MM'; the month the weeks start
+                    in counts only its days before them)
+   'never' if it has never been seen with one; 'seeded' for everything else
+   (seeded now, or not scraped). The cohorts run from history's first to the
+   latest, and each keeps its color whatever the view. */
+const DAY = 864e5, SIX = DAY / 4;
+let cohortMonths = [];  // every cohort key, oldest first (months, weeks, days, then 6-hour chunks)
+let weeksFrom = 0, daysFrom = 0, sixFrom = 0;  // where each level starts (ms)
 const monthOf = ms => new Date(ms).toISOString().slice(0, 7);
-const mondayOf = ms => { const d = Math.floor(ms / 864e5) * 864e5; return d - ((new Date(d).getUTCDay() + 6) % 7) * 864e5; };
-const cohortOf = ms => ms >= weeksFrom ? 'w' + new Date(mondayOf(ms)).toISOString().slice(0, 10) : monthOf(ms);
+const dayOf = ms => Math.floor(ms / DAY) * DAY;
+const mondayOf = ms => { const d = dayOf(ms); return d - ((new Date(d).getUTCDay() + 6) % 7) * DAY; };
+const isoDay = ms => new Date(ms).toISOString().slice(0, 10);
+const cohortOf = ms => ms >= sixFrom ? 'h' + new Date(Math.floor(ms / SIX) * SIX).toISOString().slice(0, 13)
+  : ms >= daysFrom ? 'd' + isoDay(ms) : ms >= weeksFrom ? 'w' + isoDay(mondayOf(ms)) : monthOf(ms);
 function setCohortMonths(firstMs, lastMs) {
+  sixFrom = dayOf(Math.floor(lastMs / SIX) * SIX - 3 * SIX);
+  daysFrom = mondayOf(sixFrom - 7 * DAY);
+  weeksFrom = daysFrom - 4 * 7 * DAY;
+  // Each level from where it starts, or where history does (not the time before it began).
+  const levels = [
+    [weeksFrom, t => Date.UTC(new Date(t).getUTCFullYear(), new Date(t).getUTCMonth() + 1, 1),
+     t => Date.UTC(new Date(t).getUTCFullYear(), new Date(t).getUTCMonth(), 1)],
+    [daysFrom, t => t + 7 * DAY, mondayOf],
+    [sixFrom, t => t + DAY, dayOf],
+    [lastMs + 1, t => t + SIX, t => Math.floor(t / SIX) * SIX],
+  ];
   cohortMonths = [];
-  weeksFrom = Math.max(mondayOf(lastMs) - (WEEKS - 1) * 7 * 864e5, mondayOf(firstMs));
-  const d = new Date(firstMs);
-  // Months only for history before the weeks (not the days before it began).
-  if (firstMs < weeksFrom) for (let t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); t < weeksFrom;
-       t = Date.UTC(new Date(t).getUTCFullYear(), new Date(t).getUTCMonth() + 1, 1))
-    cohortMonths.push(monthOf(t));
-  for (let t = weeksFrom; t <= lastMs; t += 7 * 864e5) cohortMonths.push(cohortOf(t));
+  let from = -Infinity;
+  for (const [until, next, floor] of levels) {
+    if (firstMs < until) for (let t = floor(Math.max(from, firstMs)); t < until; t = next(t))
+      cohortMonths.push(cohortOf(Math.max(t, from)));
+    from = until;
+  }
+  cohortMonths = [...new Set(cohortMonths)];
 }
-// 'Week of Dec 14', 'Nov 2026', or for the month the weeks start in, its days before them: 'Nov 2026 (1–15)'.
+const fmtDay = (ms, o) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC', ...o });
+const hhmm = ms => new Date(ms).toISOString().slice(11, 16);
+// 'Dec 20, 12:00–18:00', 'Fri Dec 19', 'Week of Dec 14', 'Nov 2026', or for
+// the month the weeks start in, its days before them: 'Nov 2026 (1–15)'.
 function cohortLabel(k) {
-  if (k.startsWith('w'))
-    return 'Week of ' + new Date(k.slice(1) + 'T00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  if (k.startsWith('h')) { const t = Date.parse(k.slice(1) + ':00Z'); return fmtDay(t) + ', ' + hhmm(t) + '–' + (hhmm(t + SIX) === '00:00' ? '24:00' : hhmm(t + SIX)); }
+  if (k.startsWith('d')) return fmtDay(Date.parse(k.slice(1) + 'T00:00Z'), { weekday: 'short' });
+  if (k.startsWith('w')) return 'Week of ' + fmtDay(Date.parse(k.slice(1) + 'T00:00Z'));
   const start = Date.parse(k + '-01T00:00Z');
   const name = new Date(start).toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' });
-  return monthOf(weeksFrom) === k && weeksFrom > start ? name + ' (1–' + new Date(weeksFrom - 864e5).getUTCDate() + ')' : name;
+  return monthOf(weeksFrom) === k && weeksFrom > start ? name + ' (1–' + new Date(weeksFrom - DAY).getUTCDate() + ')' : name;
 }
-// What a cohort covers, for its ⓘ: a week, a month, or the part of a month before the weeks.
+// What a cohort covers, for its ⓘ.
 function cohortSpan(k) {
-  const day = ms => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
-  if (k.startsWith('w')) { const t = Date.parse(k.slice(1) + 'T00:00Z'); return day(t) + ' – ' + day(t + 6 * 864e5); }
+  const day = ms => fmtDay(ms, { year: 'numeric' });
+  if (k.startsWith('h')) return cohortLabel(k) + ' UTC, ' + new Date(Date.parse(k.slice(1) + ':00Z')).getUTCFullYear();
+  if (k.startsWith('d')) return day(Date.parse(k.slice(1) + 'T00:00Z')) + ' (UTC)';
+  if (k.startsWith('w')) { const t = Date.parse(k.slice(1) + 'T00:00Z'); return day(t) + ' – ' + day(t + 6 * DAY); }
   if (monthOf(weeksFrom) === k && weeksFrom > Date.parse(k + '-01T00:00Z'))
     return cohortLabel(k) + ', before ' + day(weeksFrom) + ' (later days are in the weekly cohorts)';
   return cohortLabel(k);

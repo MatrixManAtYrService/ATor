@@ -17,9 +17,10 @@ Tables (all times UTC):
                     scraped_at (when the hour's kept scrape, its latest, was taken)
   status_sixhourly  ts, (same, each the bucket's average of its hourly rows), samples
   status_daily      day, (same), samples
-  lastseen_hourly   ts, since, n, tb: the hour's incomplete torrents by the day
-                    they were last seen with a seeder (since: the day their run
-                    at 0 seeders began; null: never seen with one)
+  lastseen_hourly   ts, since, n, tb: the hour's incomplete torrents by when
+                    they were last seen with a seeder (since: when their run at
+                    0 seeders began, to the 6-hour bucket if within 3 days of
+                    ts, else to the day; null: never seen with one)
   lastseen_sixhourly, lastseen_daily   ts/day, since, n, tb (bucket averages)
 
 Incomplete torrents (0 seeders) are split in two: 'dead' (incomplete, long
@@ -91,10 +92,18 @@ create table if not exists status_sixhourly (
 create table if not exists status_daily (
   day DATE primary key, {', '.join(c + ' INTEGER' for c in COUNT_COLS)},
   {', '.join(c + ' DOUBLE' for c in TB_COLS)}, samples INTEGER);
-create table if not exists lastseen_hourly (ts TIMESTAMP, since DATE, n INTEGER, tb DOUBLE);
-create table if not exists lastseen_sixhourly (ts TIMESTAMP, since DATE, n DOUBLE, tb DOUBLE);
-create table if not exists lastseen_daily (day DATE, since DATE, n DOUBLE, tb DOUBLE);
+create table if not exists lastseen_hourly (ts TIMESTAMP, since TIMESTAMP, n INTEGER, tb DOUBLE);
+create table if not exists lastseen_sixhourly (ts TIMESTAMP, since TIMESTAMP, n DOUBLE, tb DOUBLE);
+create table if not exists lastseen_daily (day DATE, since TIMESTAMP, n DOUBLE, tb DOUBLE);
 """
+
+
+def lastseen_since(ts, zero_since):
+    """SQL for a lastseen row's 'since': when the run at 0 began, to the 6-hour
+    bucket if it began within 3 days of ts (the page's finest cohorts are
+    6-hour chunks over the latest day or two), else to the day."""
+    return (f"case when {ts}::TIMESTAMP - {zero_since} < interval 3 day "
+            f"then time_bucket(interval 6 hour, {zero_since}) else {zero_since}::DATE::TIMESTAMP end")
 
 
 def parse_ts(s):
@@ -116,6 +125,13 @@ class Store:
     def _migrate(self):
         """Bring a store made by an earlier version up to this schema."""
         c = self.con
+        if c.execute("""select data_type from information_schema.columns
+                        where table_name = 'lastseen_hourly' and column_name = 'since'""").fetchone()[0] == "DATE":
+            # since was a day; now finer for recent runs. Rebuild from the stored
+            # hours (compact() redoes the coarser tiers from them).
+            for t in ("lastseen_hourly", "lastseen_sixhourly", "lastseen_daily"):
+                c.execute(f"drop table {t}")
+            c.execute(SCHEMA)
         fill_lastseen = not c.execute("select count(*) from lastseen_hourly").fetchone()[0]
         c.execute("alter table status_hourly add column if not exists scraped_at TIMESTAMP")
         for t in ("hourly", "sixhourly", "daily"):
@@ -175,9 +191,9 @@ class Store:
         """lastseen_hourly rows for one stored hour, from its per-torrent rows."""
         c = self.con
         c.execute("delete from lastseen_hourly where ts = ?", [hour])
-        c.execute("""insert into lastseen_hourly
+        c.execute(f"""insert into lastseen_hourly
             select h.ts, case when t.first_seeded is null or t.first_seeded > h.ts then null
-                              else h.zero_since::DATE end since,
+                              else {lastseen_since('h.ts', 'h.zero_since')} end since,
                    count(*), round(sum(t.size_gb) / 1024, 2)
             from hourly h join torrents t using (tid) where h.ts = ? and h.seeders = 0 group by all""", [hour])
 

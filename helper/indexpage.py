@@ -53,8 +53,8 @@ COLUMNS = {
     "total_tb": "size of all tracked torrents, TB",
     "scraped_at": "when the hour's kept (latest) scrape was taken",
     "samples": "hourly rows averaged into this bucket",
-    "since": "the day (UTC) these torrents' runs at 0 seeders began, i.e. when they were last seen seeded; "
-             "null: never seen seeded",
+    "since": "when (UTC) these torrents' runs at 0 seeders began, i.e. when they were last seen seeded: "
+             "the start of its 6-hour bucket if within 3 days of the row's time, else of its day; null: never seen seeded",
     "n": "how many incomplete torrents (an average over the bucket in the 6-hourly/daily files)",
     "tb": "their size in TB",
 }
@@ -104,12 +104,12 @@ FILES = [
      "The same, averaged over 6-hour buckets, for the last 90 days.", "every scrape"),
     ("status_daily.parquet", "Status counts, daily",
      "The same, averaged per day, for all of history.", "every scrape"),
-    ("lastseen_hourly.parquet", "Incomplete torrents by last seeded day, hourly",
-     "Per hour: the incomplete torrents grouped by the day they were last seen with a seeder "
+    ("lastseen_hourly.parquet", "Incomplete torrents by when last seeded, hourly",
+     "Per hour: the incomplete torrents grouped by when they were last seen with a seeder "
      "(<code>since</code>; null: never). Last 7 full days and today.", "every scrape"),
-    ("lastseen_sixhourly.parquet", "Incomplete torrents by last seeded day, 6-hourly",
+    ("lastseen_sixhourly.parquet", "Incomplete torrents by when last seeded, 6-hourly",
      "The same, averaged over 6-hour buckets, for the last 90 days.", "every scrape"),
-    ("lastseen_daily.parquet", "Incomplete torrents by last seeded day, daily",
+    ("lastseen_daily.parquet", "Incomplete torrents by when last seeded, daily",
      "The same, averaged per day, for all of history.", "every scrape"),
 ]
 
