@@ -475,10 +475,15 @@ function buildCohortSelect() {
 // the pick on the chart.
 window.repaintTrend = () => {};
 function onCohortPick() {
-  if (document.getElementById('f-cohort').value === 'never' && hideNever) {  // picked, so show it
+  const cohort = document.getElementById('f-cohort').value;
+  if (cohort === 'never' && hideNever) {  // picked, so show it
     hideNever = false;
     setUrlParams({ nonever: null });
   }
+  // A Status filter that no torrent in the cohort can match goes back to All:
+  // never seeded is long term; a dated cohort is transient.
+  const status = document.getElementById('f-danger');
+  if (cohort && status.value && status.value !== (cohort === 'never' ? 'dead' : 'lapsed')) status.value = '';
   render();
   window.repaintTrend();
 }
