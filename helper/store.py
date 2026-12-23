@@ -116,6 +116,7 @@ class Store:
         config = {k: v for k, v in (("memory_limit", memory_limit), ("threads", threads)) if v}
         self.con = duckdb.connect(str(path), config=config)
         self.con.execute(SCHEMA)
+        self.full_compact = False  # set when a migration rewrites hourly rows
         self._migrate()
 
     def _columns(self, table):
@@ -138,6 +139,7 @@ class Store:
             if "zero_since" not in self._columns(t):
                 c.execute(f"alter table {t} add column zero_since TIMESTAMP")
                 if t == "hourly":  # each zero-seeder run's first hour, from the hours we have
+                    self.full_compact = True
                     c.execute("""update hourly h set zero_since = r.since from (
                         select ts, tid, min(ts) over (partition by tid, run) since from (
                           select ts, tid, seeders, sum(case when seeders > 0 then 1 else 0 end)
@@ -271,8 +273,17 @@ class Store:
             where h.ts = ? and h.seeders = 0""", [hour]).fetchall())
         return stats, long_term, zero_since
 
-    def compact(self, now=None):
-        """Recompute daily rows from whatever hourly rows exist, then prune hourly."""
+    def compact(self, now=None, full=False):
+        """Recompute the 6-hourly and daily rows that can have changed, then prune hourly.
+
+        Only the newest hour changes from one cycle to the next, so only the
+        buckets and days holding the latest hours are recomputed (the last
+        two of each, to cover a bucket or day just closed); full=True redoes
+        every one from the hourly rows that exist (after a migration rewrites
+        them). Recomputing all of them every cycle rewrote hundreds of
+        thousands of rows, and the memory those dirty pages held, until the
+        next checkpoint, left the export none to sort with.
+        """
         now = now or datetime.now(timezone.utc).replace(tzinfo=None)
         today = datetime(now.year, now.month, now.day)
         cutoff = today - timedelta(days=HOURLY_DAYS)
@@ -285,8 +296,17 @@ class Store:
         # By name: columns added by _migrate() sit at the end of older stores' tables.
         per_torrent = ("min(seeders) seeders_min, avg(seeders) seeders_avg, max(seeders) seeders_max, "
                        "avg(leechers) leechers_avg, max(completed) completed_max, arg_max_null(zero_since, ts) zero_since")
-        c.execute(f"insert or replace into sixhourly by name select {six} ts, tid, {per_torrent} from hourly group by all")
-        c.execute(f'insert or replace into daily by name select ts::DATE as "day", tid, {per_torrent} from hourly group by all')
+        latest = c.execute("select max(ts) from hourly").fetchone()[0]
+        if latest is None or full or self.full_compact:
+            recent = "true"
+        else:
+            # The latest hour's bucket and day, and the ones just before them.
+            recent = (f"ts >= time_bucket(interval 6 hour, '{latest}'::TIMESTAMP) - interval 6 hour")
+            recent_day = f"ts >= '{latest}'::DATE - interval 1 day"
+        c.execute(f"insert or replace into sixhourly by name select {six} ts, tid, {per_torrent} from hourly "
+                  f"where {recent} group by all")
+        c.execute(f'insert or replace into daily by name select ts::DATE as "day", tid, {per_torrent} from hourly '
+                  f'where {recent if recent == "true" else recent_day} group by all')
         avgs = ", ".join([f"round(avg({col}))::INTEGER {col}" for col in COUNT_COLS] +
                          [f"round(avg({col}), 1) {col}" for col in TB_COLS])
         c.execute(f"insert or replace into status_sixhourly by name select {six} ts, {avgs}, count(*) samples from status_hourly group by all")
@@ -311,6 +331,8 @@ class Store:
         c.execute("delete from status_sixhourly where ts < ?", [six_cutoff])
         c.execute("delete from status_sixhourly where ts < (select min(ts) from sixhourly)")
         c.execute("delete from status_daily where day < (select min(day) from daily)")
+        # Write the changed pages out, so the export has the memory to sort with.
+        c.execute("checkpoint")
 
     # -- exporting -----------------------------------------------------------
 

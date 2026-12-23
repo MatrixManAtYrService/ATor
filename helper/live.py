@@ -109,6 +109,12 @@ def cycle(s3, bucket):
     try:
         stats, long_term, zero_since = store.ingest_snapshot(snap_path)
         store.compact()
+    finally:
+        store.con.close()
+    # A fresh connection to export: the one that wrote keeps hold of memory the
+    # export's sorts need (with 2.7M hourly rows it ran out at the 512 MB cap).
+    store = Store(DB, memory_limit="512MB", threads=2)
+    try:
         written = store.export(EXPORT)
     finally:
         store.con.close()
