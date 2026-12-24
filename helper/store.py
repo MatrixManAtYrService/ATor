@@ -22,6 +22,15 @@ Tables (all times UTC):
                     0 seeders began, to the 6-hour bucket if within 3 days of
                     ts, else to the day; null: never seen with one)
   lastseen_sixhourly, lastseen_daily   ts/day, since, n, tb (bucket averages)
+  runs              tid, up, from_ts, last_ts   (kept for good): each torrent's
+                    history as alternating runs, seeded (up: at least one
+                    seeder) and unseeded (not up: 0), at the scrape's own
+                    time. from_ts is the first scrape of the run, last_ts the
+                    latest; the change happened between one run's last_ts and
+                    the next's from_ts. A failed scrape neither ends a run nor
+                    extends it, so a gap shows as last_ts well before the
+                    next from_ts. Runs from before the table existed were
+                    filled in from the hourly rows, to the hour.
 
 Incomplete torrents (0 seeders) are split in two: 'dead' (incomplete, long
 term) if it has never been seen with a seeder, as far back as history goes,
@@ -43,7 +52,7 @@ Exported layout (paths relative to the bucket root):
   torrents.parquet, hourly.parquet,
   status_hourly.parquet, status_sixhourly.parquet, status_daily.parquet,
   lastseen_hourly.parquet, lastseen_sixhourly.parquet, lastseen_daily.parquet,
-  sixhourly/<yyyy-mm>.parquet, daily/<year>.parquet
+  runs.parquet, sixhourly/<yyyy-mm>.parquet, daily/<year>.parquet
 Per-torrent files are sorted by (tid, time) so one torrent's history is a
 small contiguous range.
 """
@@ -95,6 +104,7 @@ create table if not exists status_daily (
 create table if not exists lastseen_hourly (ts TIMESTAMP, since TIMESTAMP, n INTEGER, tb DOUBLE);
 create table if not exists lastseen_sixhourly (ts TIMESTAMP, since TIMESTAMP, n DOUBLE, tb DOUBLE);
 create table if not exists lastseen_daily (day DATE, since TIMESTAMP, n DOUBLE, tb DOUBLE);
+create table if not exists runs (tid INTEGER, up BOOLEAN, from_ts TIMESTAMP, last_ts TIMESTAMP);
 """
 
 
@@ -134,6 +144,17 @@ class Store:
                 c.execute(f"drop table {t}")
             c.execute(SCHEMA)
         fill_lastseen = not c.execute("select count(*) from lastseen_hourly").fetchone()[0]
+        if not c.execute("select count(*) from runs").fetchone()[0]:
+            # From the stored hours: each unbroken stretch of hours up, or not.
+            # An eighth of the torrents at a time keeps the sort small.
+            for k in range(8):
+                c.execute(f"""insert into runs
+                    select tid, up, min(ts), max(ts) from (
+                      select tid, ts, up, sum(case when up is distinct from prev then 1 else 0 end)
+                             over (partition by tid order by ts) run
+                      from (select tid, ts, seeders > 0 up, lag(seeders > 0) over (partition by tid order by ts) prev
+                            from hourly where seeders is not null and tid % 8 = {k}))
+                    group by tid, up, run""")
         c.execute("alter table status_hourly add column if not exists scraped_at TIMESTAMP")
         for t in ("hourly", "sixhourly", "daily"):
             if "zero_since" not in self._columns(t):
@@ -198,6 +219,22 @@ class Store:
                               else {lastseen_since('h.ts', 'h.zero_since')} end since,
                    count(*), round(sum(t.size_gb) / 1024, 2)
             from hourly h join torrents t using (tid) where h.ts = ? and h.seeders = 0 group by all""", [hour])
+
+    def _add_runs(self, ts):
+        """Carry each torrent's latest run on to this scrape (ts) if it's still
+        up, or still not, and start a new run where it changed."""
+        c = self.con
+        c.execute("""create or replace temp table cur as select t.tid, s.live_seeders > 0 up
+                     from snap s join torrents t using (btih) where s.live_seeders >= 0""")
+        c.execute("""create or replace temp table latest as
+                     select tid, max(from_ts) from_ts, arg_max(up, from_ts) up, max(last_ts) last_ts
+                     from runs group by tid""")
+        c.execute("""update runs r set last_ts = ? from cur, latest l
+                     where r.tid = cur.tid and l.tid = cur.tid and r.from_ts = l.from_ts
+                       and l.up = cur.up and r.last_ts < ?""", [ts, ts])
+        c.execute("""insert into runs select cur.tid, cur.up, ?, ? from cur left join latest l using (tid)
+                     where l.tid is null or (l.up <> cur.up and l.last_ts < ?)""", [ts, ts, ts])
+        c.execute("drop table cur; drop table latest")
 
     # -- writing -------------------------------------------------------------
 
@@ -300,6 +337,7 @@ class Store:
             stats[k], stats[k + "_tb"] = counts[2 * i], counts[2 * i + 1]
         self.add_status(stats)
         self._add_lastseen(hour)
+        self._add_runs(ts)
         zero_since = dict(c.execute("""select t.btih, h.zero_since from hourly h join torrents t using (tid)
             where h.ts = ? and h.seeders = 0""", [hour]).fetchall())
         return stats, long_term, zero_since
@@ -388,6 +426,7 @@ class Store:
         copy("select * from lastseen_hourly order by ts, since", "lastseen_hourly.parquet")
         copy("select * from lastseen_sixhourly order by ts, since", "lastseen_sixhourly.parquet")
         copy("select * from lastseen_daily order by day, since", "lastseen_daily.parquet")
+        copy("select * from runs order by tid, from_ts", "runs.parquet")
         (out / "sixhourly").mkdir(exist_ok=True)
         months = [r[0] for r in self.con.execute(
             "select distinct strftime(ts, '%Y-%m') from sixhourly order by 1").fetchall()]
