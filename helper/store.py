@@ -201,11 +201,42 @@ class Store:
 
     # -- writing -------------------------------------------------------------
 
+    def upsert(self, table, sql, params=None):
+        """An insert or replace into table; if DuckDB refuses to commit it with a
+        write-write conflict, rebuild the table and try once more. A commit
+        that ran out of memory once left status_sixhourly's key index so that
+        DuckDB 1.5.2 refused every later upsert of one bucket, and every cycle
+        failed for six hours; a copy of the table with a fresh index took it."""
+        try:
+            return self.con.execute(sql, params) if params is not None else self.con.execute(sql)
+        except duckdb.TransactionException as e:
+            if "write-write conflict" not in str(e):
+                raise
+            print(f"store: {table}: {e}; rebuilding it and trying again", flush=True)
+            self.rebuild(table)
+            return self.con.execute(sql, params) if params is not None else self.con.execute(sql)
+
+    def rebuild(self, table):
+        """Copy a table into a fresh one with the same definition (so a fresh index)."""
+        c = self.con
+        ddl = c.execute("select sql from duckdb_tables() where table_name = ?", [table]).fetchone()[0]
+        c.execute("begin")
+        try:
+            c.execute(f"create table {table}__rebuild as select * from {table}")
+            c.execute(f"drop table {table}")
+            c.execute(ddl)
+            c.execute(f"insert into {table} select * from {table}__rebuild")
+            c.execute(f"drop table {table}__rebuild")
+            c.execute("commit")
+        except Exception:
+            c.execute("rollback")
+            raise
+
     def add_status(self, stats):
         """One scrape's aggregate stats (generate_json's 'stats' dict)."""
         cols = COUNT_COLS + TB_COLS
         t = parse_ts(stats["scrape_time"])
-        self.con.execute(
+        self.upsert("status_hourly",
             f"insert or replace into status_hourly (ts, {', '.join(cols)}, scraped_at) "
             f"values (date_trunc('hour', ?::TIMESTAMP), {', '.join('?' for _ in cols)}, ?)",
             [t] + [stats.get(c) for c in cols] + [t])
@@ -246,7 +277,7 @@ class Store:
             from snap where btih not in (select btih from torrents)""")
         hour = ts.replace(minute=0, second=0, microsecond=0)
         # zero_since carries on from the torrent's previous stored hour.
-        c.execute("""insert or replace into hourly (ts, tid, seeders, leechers, completed, zero_since)
+        self.upsert("hourly", """insert or replace into hourly (ts, tid, seeders, leechers, completed, zero_since)
             select ?::TIMESTAMP, t.tid, nullif(s.live_seeders, -1), nullif(s.live_leechers, -1), nullif(s.live_completed, -1),
                    case when s.live_seeders = 0 then coalesce(p.zero_since, ?::TIMESTAMP)
                         when s.live_seeders = -1 or s.live_seeders is null then p.zero_since end
@@ -303,14 +334,14 @@ class Store:
             # The latest hour's bucket and day, and the ones just before them.
             recent = (f"ts >= time_bucket(interval 6 hour, '{latest}'::TIMESTAMP) - interval 6 hour")
             recent_day = f"ts >= '{latest}'::DATE - interval 1 day"
-        c.execute(f"insert or replace into sixhourly by name select {six} ts, tid, {per_torrent} from hourly "
+        self.upsert("sixhourly", f"insert or replace into sixhourly by name select {six} ts, tid, {per_torrent} from hourly "
                   f"where {recent} group by all")
-        c.execute(f'insert or replace into daily by name select ts::DATE as "day", tid, {per_torrent} from hourly '
+        self.upsert("daily", f'insert or replace into daily by name select ts::DATE as "day", tid, {per_torrent} from hourly '
                   f'where {recent if recent == "true" else recent_day} group by all')
         avgs = ", ".join([f"round(avg({col}))::INTEGER {col}" for col in COUNT_COLS] +
                          [f"round(avg({col}), 1) {col}" for col in TB_COLS])
-        c.execute(f"insert or replace into status_sixhourly by name select {six} ts, {avgs}, count(*) samples from status_hourly group by all")
-        c.execute(f'insert or replace into status_daily by name select ts::DATE as "day", {avgs}, count(*) samples from status_hourly group by all')
+        self.upsert("status_sixhourly", f"insert or replace into status_sixhourly by name select {six} ts, {avgs}, count(*) samples from status_hourly group by all")
+        self.upsert("status_daily", f'insert or replace into status_daily by name select ts::DATE as "day", {avgs}, count(*) samples from status_hourly group by all')
         # Last-seen breakdowns: a bucket's average over its stored hours (an hour
         # without a given 'since' counts as 0 for it).
         for table, key in (("lastseen_sixhourly", six), ("lastseen_daily", "ts::DATE")):
