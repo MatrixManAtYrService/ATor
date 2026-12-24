@@ -22,6 +22,13 @@ Config is read from the environment (on the seedbox: ~/.config/ator/r2.env):
   AWS_SECRET_ACCESS_KEY
   ATOR_INTERVAL_MIN      minutes between cycle starts (default 15)
   ATOR_MIN_SCRAPED_FRAC  don't publish if fewer torrents than this were scraped (default 0.9)
+
+Each cycle runs in a fresh child process (live.py --once), so whatever a
+failed cycle leaves behind goes with it: a commit that ran out of memory once
+left this process's DuckDB instance (which DuckDB reuses for every later
+connection to the same file) unable to commit, and every cycle failed for six
+hours though the file itself was fine. A cycle that runs past
+ATOR_CYCLE_TIMEOUT_MIN (default 3 intervals) is killed.
 """
 
 import gzip
@@ -53,6 +60,7 @@ UPSTREAM_HISTORY = "https://raw.githubusercontent.com/Project-ELYX/ATor/data/his
 
 INTERVAL = float(os.environ.get("ATOR_INTERVAL_MIN", "15")) * 60
 MIN_FRAC = float(os.environ.get("ATOR_MIN_SCRAPED_FRAC", "0.9"))
+CYCLE_TIMEOUT = float(os.environ.get("ATOR_CYCLE_TIMEOUT_MIN", str(3 * INTERVAL / 60))) * 60
 
 
 def log(msg):
@@ -203,25 +211,46 @@ def write_status(**kw):
     STATUS.write_text(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **kw}))
 
 
+def once():
+    """One cycle, in its own process; exits non-zero if it failed."""
+    bucket = os.environ["R2_BUCKET"]
+    try:
+        stats, took = cycle(bucket_client(), bucket)
+        write_status(ok=True, scrape_time=stats["scrape_time"], seconds=round(took))
+    except Exception as e:
+        log(f"cycle failed: {e}")
+        write_status(ok=False, error=str(e))
+        sys.exit(1)
+
+
 def main():
     require_env("R2_ENDPOINT", "R2_BUCKET", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
     STATE.mkdir(parents=True, exist_ok=True)
     bucket = os.environ["R2_BUCKET"]
-    s3 = bucket_client()
-    s3.head_bucket(Bucket=bucket)  # fail fast on bad credentials
+    bucket_client().head_bucket(Bucket=bucket)  # fail fast on bad credentials
     log(f"publishing to bucket {bucket} every {INTERVAL / 60:g} min")
     seed_history()
 
+    failures = 0
     while True:
         started = time.time()
         try:
-            stats, took = cycle(s3, bucket)
-            write_status(ok=True, scrape_time=stats["scrape_time"], seconds=round(took))
-        except Exception as e:
-            log(f"cycle failed: {e}")
-            write_status(ok=False, error=str(e))
+            rc = subprocess.run([sys.executable, __file__, "--once"], timeout=CYCLE_TIMEOUT).returncode
+        except subprocess.TimeoutExpired:  # run() has killed it
+            log(f"cycle killed after {CYCLE_TIMEOUT / 60:g} min")
+            write_status(ok=False, error=f"cycle ran past {CYCLE_TIMEOUT / 60:g} min and was killed")
+            rc = -1
+        if rc == 0:
+            if failures:
+                log(f"cycle ok after {failures} failed")
+            failures = 0
+        else:
+            failures += 1
+            if rc not in (1, -1):  # died without writing its own status (a signal, the OOM killer)
+                write_status(ok=False, error=f"cycle exited with status {rc}")
+            log(f"{failures} failed cycle(s) in a row")
         time.sleep(max(60, INTERVAL - (time.time() - started)))
 
 
 if __name__ == "__main__":
-    main()
+    once() if sys.argv[1:] == ["--once"] else main()
