@@ -100,7 +100,7 @@ function showSnapshot(d) {
   currentStats = d.stats;
   document.getElementById('h-total').textContent = d.stats.total.toLocaleString();
   document.getElementById('h-time').textContent = timeAgo(d.stats.scrape_time);
-  showAsOf(d.stats.scrape_time, d.source);
+  showAsOf(d.stats.scrape_time, d.source, d.stats.tracker);
   renderTrendCharts(d.stats);
 }
 

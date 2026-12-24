@@ -49,6 +49,8 @@ import indexpage
 from store import Store, md5
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+from scrape_swarm import TRACKER_URL  # noqa: E402  (the one tracker the counts come from)
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "ator"
 HISTORY = STATE / "history.jsonl"
 STATUS = STATE / "status.json"
@@ -131,6 +133,7 @@ def cycle(s3, bucket):
             r["danger"] = "lapsed"
         if r["btih"] in zero_since:  # when its run at 0 seeders began (the page's "incomplete days")
             r["incomplete_since"] = zero_since[r["btih"]].strftime("%Y-%m-%dT%H:%M:%SZ")
+    stats["tracker"] = TRACKER_URL
     snap["stats"] = stats
     raw = json.dumps(snap).encode()
 

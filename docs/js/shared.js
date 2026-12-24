@@ -90,9 +90,11 @@ async function loadHistoryText() {
 }
 
 // "Data as of" badge in the nav, on every page that loads data.
-// Green under 30 min old, yellow under 7 h, red beyond.
+// Green under 30 min old, yellow under 7 h, red beyond. tracker: the announce
+// URL the counts were scraped from, when the data says (shown as its host).
 let asOfTimer;
-function showAsOf(isoStr, sourceLabel) {
+function showAsOf(isoStr, sourceLabel, tracker) {
+  const host = tracker ? String(tracker).replace(/^[a-z]+:\/\//i, '').replace(/[:/].*$/, '') : '';
   const el = document.getElementById('as-of');
   if (!el || !isoStr) return;
   const when = new Date(isoStr);
@@ -103,8 +105,10 @@ function showAsOf(isoStr, sourceLabel) {
       '<span class="as-of-dot"></span>Data as of <strong>' +
       when.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' }) +
       '</strong> &middot; ' + timeAgo(isoStr) + ' ago' +
+      (host ? ' &middot; from <strong>' + esc(host) + '</strong>' : '') +
       (sourceLabel ? ' &middot; ' + esc(sourceLabel) : '');
-    el.title = when.toISOString();
+    el.title = when.toISOString() + (tracker ? '\nSeeder and leecher counts as reported by one tracker, ' +
+      tracker + '; peers only on other trackers or DHT are not counted.' : '');
     el.hidden = false;
   };
   paint();
