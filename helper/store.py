@@ -44,9 +44,12 @@ status, comes from the same snapshots, and compact() keeps each status tier
 from starting before its per-torrent tier.
 
 6-hour buckets start at 00, 06, 12 and 18 UTC; ts is the bucket's start. A
-bucket's or day's row is recomputed from hourly rows for as long as those
-exist, so the current one is a running average; once its hourly rows are
-pruned it is frozen.
+bucket's or day's row is stored once, when it has closed (the latest hour is
+in a later one); the one still open is worked out from its hourly rows at
+export, so the exported current one is a running average. Storing the open
+one meant replacing it every cycle, and DuckDB keeps a replaced row's old
+version on disk: by 2026-12-26 sixhourly held 711k rows in 115M versions,
+and the checkpoint ran out of memory at the 512 MB cap.
 
 Exported layout (paths relative to the bucket root):
   torrents.parquet, hourly.parquet,
@@ -77,6 +80,11 @@ COUNT_COLS = ["total", "scraped"] + STATUS + SEEDS
 TB_COLS = [f"{s}_tb" for s in STATUS] + ["total_tb"] + [f"{s}_tb" for s in SEEDS]
 HOURLY_DAYS = 7
 SIXHOURLY_DAYS = 90
+# A 6-hourly or daily row from its hourly rows (by name: columns added by
+# _migrate() sit at the end of older stores' tables).
+SIX = "time_bucket(interval 6 hour, ts)"
+PER_TORRENT = ("min(seeders) seeders_min, avg(seeders) seeders_avg, max(seeders) seeders_max, "
+               "avg(leechers) leechers_avg, max(completed) completed_max, arg_max_null(zero_since, ts) zero_since")
 
 SCHEMA = f"""
 create sequence if not exists tid_seq start 1;
@@ -343,15 +351,15 @@ class Store:
         return stats, long_term, zero_since
 
     def compact(self, now=None, full=False):
-        """Recompute the 6-hourly and daily rows that can have changed, then prune hourly.
+        """Store the 6-hourly and daily rows that have closed, then prune hourly.
 
-        Only the newest hour changes from one cycle to the next, so only the
-        buckets and days holding the latest hours are recomputed (the last
-        two of each, to cover a bucket or day just closed); full=True redoes
-        every one from the hourly rows that exist (after a migration rewrites
-        them). Recomputing all of them every cycle rewrote hundreds of
-        thousands of rows, and the memory those dirty pages held, until the
-        next checkpoint, left the export none to sort with.
+        Each closed bucket and day is stored once, from its hourly rows; the
+        open ones are left to export(). full=True redoes every one the hourly
+        rows cover (after a migration rewrites them). Recomputing every row
+        each cycle rewrote hundreds of thousands, and the memory those dirty
+        pages held until the next checkpoint left the export none to sort
+        with; recomputing just the latest two still left each replaced row's
+        old version on disk, 100k a cycle.
         """
         now = now or datetime.now(timezone.utc).replace(tzinfo=None)
         today = datetime(now.year, now.month, now.day)
@@ -361,21 +369,21 @@ class Store:
         # Status rows older than any per-torrent row (e.g. from older aggregate
         # history) are dropped, so every tier starts where per-torrent data does.
         c.execute("delete from status_hourly where ts < (select min(ts) from hourly)")
-        six = "time_bucket(interval 6 hour, ts)"
-        # By name: columns added by _migrate() sit at the end of older stores' tables.
-        per_torrent = ("min(seeders) seeders_min, avg(seeders) seeders_avg, max(seeders) seeders_max, "
-                       "avg(leechers) leechers_avg, max(completed) completed_max, arg_max_null(zero_since, ts) zero_since")
+        six = SIX
         latest = c.execute("select max(ts) from hourly").fetchone()[0]
-        if latest is None or full or self.full_compact:
-            recent = "true"
-        else:
-            # The latest hour's bucket and day, and the ones just before them.
-            recent = (f"ts >= time_bucket(interval 6 hour, '{latest}'::TIMESTAMP) - interval 6 hour")
-            recent_day = f"ts >= '{latest}'::DATE - interval 1 day"
-        self.upsert("sixhourly", f"insert or replace into sixhourly by name select {six} ts, tid, {per_torrent} from hourly "
-                  f"where {recent} group by all")
-        self.upsert("daily", f'insert or replace into daily by name select ts::DATE as "day", tid, {per_torrent} from hourly '
-                  f'where {recent if recent == "true" else recent_day} group by all')
+        if latest is not None:
+            full = full or self.full_compact
+            # Closed buckets and days not yet stored, each inserted once. A
+            # stored row for the open one (older stores kept a running one)
+            # goes, and full=True first drops every one the hourly rows cover.
+            for table, key, k, open_k, step in (
+                    ("sixhourly", "ts", SIX, f"time_bucket(interval 6 hour, '{latest}'::TIMESTAMP)", "interval 6 hour"),
+                    ("daily", "day", "ts::DATE", f"'{latest}'::DATE", "interval 1 day")):
+                first = f"(select min({k}) from hourly)"
+                c.execute(f"delete from {table} where {key} >= {first if full else open_k}")
+                c.execute(f"""insert into {table} by name select {k} as "{key}", tid, {PER_TORRENT} from hourly
+                    where {k} < {open_k} and {k} >= coalesce((select max({key}) + {step} from {table}), {k})
+                    group by all""")
         avgs = ", ".join([f"round(avg({col}))::INTEGER {col}" for col in COUNT_COLS] +
                          [f"round(avg({col}), 1) {col}" for col in TB_COLS])
         self.upsert("status_sixhourly", f"insert or replace into status_sixhourly by name select {six} ts, {avgs}, count(*) samples from status_hourly group by all")
@@ -400,8 +408,22 @@ class Store:
         c.execute("delete from status_sixhourly where ts < ?", [six_cutoff])
         c.execute("delete from status_sixhourly where ts < (select min(ts) from sixhourly)")
         c.execute("delete from status_daily where day < (select min(day) from daily)")
+        self.unbloat()
         # Write the changed pages out, so the export has the memory to sort with.
         c.execute("checkpoint")
+
+    def unbloat(self, tables=("hourly", "sixhourly", "daily")):
+        """Rebuild any of the big tables whose rows' versions are over twice its rows.
+
+        DuckDB keeps the old version of a deleted or replaced row on disk
+        until its whole row group goes, and estimated_size counts them."""
+        for t in tables:
+            est = self.con.execute("select estimated_size from duckdb_tables() where table_name = ?", [t]).fetchone()[0]
+            if est > 200_000:
+                n = self.con.execute(f"select count(*) from {t}").fetchone()[0]
+                if est > 2 * n:
+                    print(f"store: {t}: {n} rows in {est} versions; rebuilding it", flush=True)
+                    self.rebuild(t)
 
     # -- exporting -----------------------------------------------------------
 
@@ -411,6 +433,16 @@ class Store:
         (out / "daily").mkdir(parents=True, exist_ok=True)
         opts = "(format parquet, compression zstd, row_group_size 100000)"
         written = []
+        # The stored (closed) buckets and days, and the open ones from their hourly rows.
+        latest = self.con.execute("select max(ts) from hourly").fetchone()[0]
+        for table, key, k, open_k in (
+                ("sixhourly", "ts", SIX, f"time_bucket(interval 6 hour, '{latest}'::TIMESTAMP)"),
+                ("daily", "day", "ts::DATE", f"'{latest}'::DATE")):
+            sql = f"select * from {table}"
+            if latest is not None:
+                sql += (f' where {key} < {open_k} union all by name select {k} as "{key}", tid, {PER_TORRENT} '
+                        f"from hourly where {k} >= {open_k} group by all")
+            self.con.execute(f"create or replace temp view {table}_all as {sql}")
 
         def copy(sql, rel):
             tmp = out / (rel + ".tmp")
@@ -429,21 +461,21 @@ class Store:
         copy("select * from runs order by tid, from_ts", "runs.parquet")
         (out / "sixhourly").mkdir(exist_ok=True)
         months = [r[0] for r in self.con.execute(
-            "select distinct strftime(ts, '%Y-%m') from sixhourly order by 1").fetchall()]
+            "select distinct strftime(ts, '%Y-%m') from sixhourly_all order by 1").fetchall()]
         for f in (out / "sixhourly").glob("*.parquet"):  # months that aged out
             if f.stem not in months:
                 f.unlink()
         recent_month = (datetime.now(timezone.utc) - timedelta(days=HOURLY_DAYS + 1)).strftime("%Y-%m")
         for m in months:
             if all_years or m >= recent_month or not (out / "sixhourly" / f"{m}.parquet").exists():
-                copy(f"select * from sixhourly where strftime(ts, '%Y-%m') = '{m}' order by tid, ts",
+                copy(f"select * from sixhourly_all where strftime(ts, '%Y-%m') = '{m}' order by tid, ts",
                      f"sixhourly/{m}.parquet")
         years = [r[0] for r in self.con.execute(
-            "select distinct year(day) from daily order by 1").fetchall()]
+            "select distinct year(day) from daily_all order by 1").fetchall()]
         recent = (datetime.now(timezone.utc) - timedelta(days=HOURLY_DAYS + 1)).year
         for y in years:
             if all_years or y >= recent or not (out / "daily" / f"{y}.parquet").exists():
-                copy(f"select * from daily where year(day) = {y} order by tid, day", f"daily/{y}.parquet")
+                copy(f"select * from daily_all where year(day) = {y} order by tid, day", f"daily/{y}.parquet")
         return written
 
 
